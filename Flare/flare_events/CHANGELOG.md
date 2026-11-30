@@ -11,6 +11,10 @@
 - Add the context of code platform items (`driller`): `url.full`, `file.path`, the author in `user.*`, `flare.events.driller.type`, `flare.events.driller.project_name`, `flare.events.driller.dork_name`, `flare.events.driller.commit_sha`, `flare.events.driller.issue_title`, `flare.events.driller.snippets`, `flare.events.driller.secret_detected`, `flare.events.driller.secret_detection_rule_ids`
 - Add the message link of chat messages (`flare.events.chat_message.message_link`), the file of attachments (`file.name`, `file.mime_type`, `flare.events.attachment.url`, `flare.events.attachment.extracted_content`), and the title and first post of forum topics
 
+### Changed
+
+- `bot` events, which have no `credentials` or `cookies` list, no longer get `flare.events.stealer_log.credentials_count: 0` and `cookies_count: 0`: both are left unset
+
 ### Fixed
 
 - Exposed services: read the host name, IP address, service, product, ASN, organization and country Flare sends. `destination.address` is now the IP address; the host name is in `host.name`
@@ -20,7 +24,6 @@
 ### Changed
 
 - Read a missing field like a `null` one, so that events keep the same parsing when the connector stops sending the fields set to `null`
-- `bot` events, which have no `credentials` or `cookies` list, no longer get `flare.events.stealer_log.credentials_count: 0` and `cookies_count: 0`: both are left unset
 
 ## 2026-11-18
 
