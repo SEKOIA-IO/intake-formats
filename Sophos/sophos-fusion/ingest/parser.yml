@@ -27,12 +27,13 @@ stages:
           observer.product: "Sophos Fusion"
 
       - set:
-          "@timestamp": "{{parsed_event.message.metadata.inserted_at}}"
-        filter: "{{parsed_event.message.metadata.inserted_at != null}}"
-
-      - set:
           "@timestamp": "{{parsed_event.message.metadata.created_at}}"
         filter: "{{parsed_event.message.metadata.created_at != null}}"
+
+      # fallback on the insertion date when the creation date is missing
+      - set:
+          "@timestamp": "{{parsed_event.message.metadata.inserted_at}}"
+        filter: "{{parsed_event.message.metadata.created_at == null and parsed_event.message.metadata.inserted_at != null}}"
 
       - set:
           event.start: "{{parsed_event.message.metadata.began_at}}"
@@ -127,13 +128,17 @@ stages:
       - set:
           host.id: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.host_id}}"
           host.name: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.hostname}}"
-          host.hostname: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.hostname_fqdn}}"
+          host.hostname: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.hostname}}"
           host.os.full: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.os}}"
           host.architecture: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.os_arch}}"
 
+      # MAC address of the same host entity as the other host.* fields
       - set:
-          host.mac: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | selectattr('properties.mac_address', 'defined') | map(attribute='properties.mac_address') | list)}}"
-        filter: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | selectattr('properties.mac_address', 'defined') | map(attribute='properties.mac_address') | list) | length > 0}}"
+          host.mac:
+            [
+              "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.mac_address}}",
+            ]
+        filter: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first | default({})).get('properties', {}).get('mac_address') is not none}}"
 
       - set:
           host.name: "{{(((parsed_event.message.source_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([]) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.computer_name}}"
