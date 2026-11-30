@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Populate `host.name` and `host.hostname` from AD Computers or Roaming Computers identities, preserving their positions and empty entries. The hostname is also included in `related.hosts`.
+- Extract Sites and Networks identities into `umbrella.site` and `umbrella.network`.
+
 ## 2024-03-04 - 1.0.0
 
 ### Added
