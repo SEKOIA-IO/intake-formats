@@ -11,12 +11,38 @@ pipeline:
         raise_errors: false
         input_field: "{{json_event.message.message if original.message.startswith('{') else original.message}}"
         output_field: transport
-        pattern: "^(?:<%{NONNEGINT:priority}>%{NONNEGINT:version} %{TIMESTAMP_ISO8601:syslog_timestamp} %{HOSTNAME:syslog_hostname} %{DATA:syslog_application} - - )?(?:\\[origin %{DATA:origin_block}\\] )?\\[%{GREEDYDATA:kv_payload}\\]$"
+        pattern: "^(?:<%{NONNEGINT:priority}>%{NONNEGINT:version} %{TIMESTAMP_ISO8601:syslog_timestamp} %{HOSTNAME:syslog_hostname} %{DATA:syslog_application} - - )?(?:\\[origin %{DATA:origin_block}\\] )?(?:\\[%{WORD:severity}\\] )?\\[%{GREEDYDATA:kv_payload}\\]$"
+  - name: parsed_changes_xml
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_transport_wrapper.transport.kv_payload}}"
+        output_field: changes
+        pattern: '^%{DATA:kv_before}ChangesXML="%{CHANGES_XML:xml}"(?: %{GREEDYDATA:kv_after})?$'
+        custom_patterns:
+          CHANGES_XML: "<changes(?:>.*?</changes>| ?/>)"
+  - name: parsed_changes_object_id
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_changes_xml.changes.xml}}"
+        output_field: object
+        pattern: '^.*?<object id="%{DATA:id}".*$'
+  - name: parsed_changes_object_name
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_changes_xml.changes.xml}}"
+        output_field: object
+        pattern: '(?i)^.*?<property internal="Name"[^>]*>%{DATA:name}</property>.*$'
   - name: parsed_event
     external:
       name: kv.parse-kv
       properties:
-        input_field: "{{parsed_transport_wrapper.transport.kv_payload}}"
+        input_field: "{{parsed_changes_xml.changes.kv_before ~ (parsed_changes_xml.changes.kv_after or '') if parsed_changes_xml.changes.xml else parsed_transport_wrapper.transport.kv_payload}}"
         value_sep: "="
   - name: parsed_date
     external:
@@ -80,6 +106,7 @@ stages:
             {%- else -%}
               ["info"]
             {%- endif -%}
+          log.level: "{{parsed_transport_wrapper.transport.severity}}"
           observer.name: "{{parsed_event.message.ServerName}}"
           observer.hostname: "{{parsed_event.message.VbrHostName}}"
           observer.product: "Veeam Backup & Replication"
@@ -92,7 +119,8 @@ stages:
           veeam.job.id: "{{parsed_event.message.JobID}}"
           veeam.job.name: "{{parsed_event.message.JobName}}"
           veeam.job.type: "{{parsed_event.message.JobType}}"
-          veeam.job.object: "{{parsed_event.message.ChangesXML}}"
+          veeam.job.object: "{{parsed_changes_object_id.object.id if parsed_changes_xml.changes.xml else parsed_event.message.ChangesXML}}"
+          veeam.job.object_name: "{{parsed_changes_object_name.object.name}}"
           veeam.protection.group.id: "{{parsed_event.message.ProtectionGroupID}}"
           veeam.protection.group.name: "{{parsed_event.message.ProtectionGroupName}}"
           veeam.vm.ref: "{{parsed_event.message.VmRef}}"
