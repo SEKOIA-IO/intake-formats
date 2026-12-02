@@ -7,9 +7,9 @@
 ### Added
 
 - Add the text that matched the tenant's identifiers, the English translation, Flare's topics and intents, and the CVEs mentioned: `flare.events.content_preview`, `flare.events.content_en`, `flare.events.title_en`, `flare.events.topics`, `flare.events.intents`, `flare.events.vulnerabilities`
-- Add the context of stealer logs and bots: `flare.events.stealer_log.credential_hosts` (the sites of the stolen credentials, or the sites a bot holds access to), `flare.events.stealer_log.applications`, `flare.events.stealer_log.access_types`, `flare.events.stealer_log.pii_types`, `flare.events.stealer_log.analysis_labels`, `flare.events.stealer_log.secrets_count`; the location and OS of bots
+- Add the context of stealer logs and bots: `flare.events.stealer_log.credential_hosts` (the sites of the stolen credentials, or the sites a bot holds access to), `flare.events.stealer_log.applications`, `flare.events.stealer_log.access_types`, `flare.events.stealer_log.pii_types`, `flare.events.stealer_log.analysis_labels`, `flare.events.stealer_log.secrets_count`; the location and OS of bots. A bot's sites are listed once each
 - Add the context of code platform items (`driller`): `url.full`, `file.path`, the author in `user.*`, `flare.events.driller.type`, `flare.events.driller.project_name`, `flare.events.driller.dork_name`, `flare.events.driller.commit_sha`, `flare.events.driller.issue_title`, `flare.events.driller.snippets`, `flare.events.driller.secret_detected`, `flare.events.driller.secret_detection_rule_ids`
-- Add the message link of chat messages (`flare.events.chat_message.message_link`), the file of attachments (`file.name`, `file.mime_type`, `flare.events.attachment.url`, `flare.events.attachment.extracted_content`), and the title and first post of forum topics
+- Add the message link of chat messages (`flare.events.chat_message.message_link`), the file of attachments (`file.name`, `file.mime_type`, `file.size`, `flare.events.attachment.url`, `flare.events.attachment.extracted_content`), and the title and first post of forum topics
 
 ### Changed
 
