@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+All notable changes to this project will be documented in this file.
 
-- Add GAETIR email security decisions and observed mailbox feedback.
-- Preserve distinct processing, requested action, recorded action result and feedback verification fields.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-- Mark all six non-quiet classifications as alerts; reject timestamp prefixes/suffixes with fallback coverage; declare and emit attachment records as an array of JSON strings.
+## [Unreleased]
+
+### Added
+
+- Parse Gaetir email decisions and observed mailbox feedback.
+- Normalize email, attachment, organization and indicator fields.
+- Provide threat and processing-status descriptions and anonymised email samples.
