@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Parse `discarding EHLO keywords` events into `postfix.ehlo.discarded_keywords`, with a dedicated smart description
+
 ## 2023-11-28 - 1.1.0
 
 ### Changed
