@@ -72,6 +72,61 @@ pipeline:
         input_field: "{{original.message}}"
         pattern: '.* (file|files)=\[%{GREEDYDATA:recording_path}\]'
 
+  - name: parse_sshd_connection
+    filter: '{{original.message.startswith("Connection from ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: "Connection from %{IP:src_ip} port %{INT:src_port} on %{IP:dst_ip} port %{INT:dst_port}.*"
+
+  - name: parse_sshd_login
+    filter: '{{(original.message.startswith("Accepted ") or original.message.startswith("Postponed ") or original.message.startswith("Failed ")) and not original.message.startswith("Accepted key ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: "%{SSHD_RESULT:result} %{NOTSPACE:method} for (invalid user )?%{NOTSPACE:user_name} from %{IP:src_ip} port %{INT:src_port} %{SSHD_PROTOCOL:protocol}(: %{NOTSPACE:key_type} %{NOTSPACE:key_fingerprint})?.*"
+        custom_patterns:
+          SSHD_RESULT: "Accepted|Postponed|Failed"
+          SSHD_PROTOCOL: "[^\\s:]+"
+
+  - name: parse_sshd_accepted_key
+    filter: '{{original.message.startswith("Accepted key ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: "Accepted key %{NOTSPACE:key_type} %{NOTSPACE:key_fingerprint} found at %{KEYS_FILE:keys_file}(:%{INT:keys_line})?"
+        custom_patterns:
+          KEYS_FILE: "[^:\\s]+"
+
+  - name: parse_sshd_disconnected
+    filter: '{{original.message.startswith("Disconnected from ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: "Disconnected from ((invalid |authenticating )?user %{NOTSPACE:user_name} )?%{IP:src_ip} port %{INT:src_port}.*"
+
+  - name: parse_logind_session_logged_out
+    filter: '{{original.message.startswith("Session ") and " logged out." in original.message}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: 'Session %{NOTSPACE:session_id} logged out\..*'
+
+  - name: parse_logind_session_removed
+    filter: '{{original.message.startswith("Removed session ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        pattern: 'Removed session %{LOGIND_ID:session_id}\.?'
+        custom_patterns:
+          LOGIND_ID: "[^\\s.]+"
+
   - name: set_extracted_fields
   - name: set_ecs_fields
   - name: set_provider
@@ -86,6 +141,20 @@ pipeline:
     filter: '{{original.message.startswith("FAILED SU ")}}'
   - name: set_logind_session_fields
     filter: '{{original.message.startswith("New session ")}}'
+  - name: set_sshd_connection_fields
+    filter: '{{original.message.startswith("Connection from ")}}'
+  - name: set_sshd_login_fields
+    filter: '{{(original.message.startswith("Accepted ") or original.message.startswith("Postponed ") or original.message.startswith("Failed ")) and not original.message.startswith("Accepted key ")}}'
+  - name: set_sshd_accepted_key_fields
+    filter: '{{original.message.startswith("Accepted key ")}}'
+  - name: set_sshd_disconnected_fields
+    filter: '{{original.message.startswith("Disconnected from ")}}'
+  - name: set_sshd_kex_error_fields
+    filter: '{{original.message.startswith("error: kex_exchange_identification")}}'
+  - name: set_logind_session_end_fields
+    filter: '{{original.message.startswith("Removed session ") or (original.message.startswith("Session ") and " logged out." in original.message)}}'
+  - name: set_pam_env_fields
+    filter: '{{original.message.startswith("pam_env(")}}'
 
 stages:
   set_ecs_fields:
@@ -366,3 +435,109 @@ stages:
           user.name: "{{ parse_logind_session.message.user_name }}"
           wallix.logind.session.id: "{{ parse_logind_session.message.session_id }}"
         filter: '{{parse_logind_session.message.get("session_id") is not none}}'
+
+  set_sshd_connection_fields:
+    actions:
+      - set:
+          event.provider: "sshd"
+          event.action: "ssh-connection"
+          event.category: ["network"]
+          event.type: ["connection", "start"]
+          network.protocol: "ssh"
+          source.ip: "{{ parse_sshd_connection.message.src_ip }}"
+          source.port: "{{ parse_sshd_connection.message.src_port }}"
+          destination.ip: "{{ parse_sshd_connection.message.dst_ip }}"
+          destination.port: "{{ parse_sshd_connection.message.dst_port }}"
+        filter: '{{parse_sshd_connection.message is not none and parse_sshd_connection.message.get("src_ip") is not none}}'
+
+  set_sshd_login_fields:
+    actions:
+      - set:
+          event.provider: "sshd"
+          event.category: ["authentication"]
+          network.protocol: "ssh"
+          user.name: "{{ parse_sshd_login.message.user_name }}"
+          source.ip: "{{ parse_sshd_login.message.src_ip }}"
+          source.port: "{{ parse_sshd_login.message.src_port }}"
+          wallix.ssh.method: "{{ parse_sshd_login.message.method }}"
+          wallix.ssh.key.type: "{{ parse_sshd_login.message.key_type }}"
+          wallix.ssh.key.fingerprint: "{{ parse_sshd_login.message.key_fingerprint }}"
+        filter: '{{parse_sshd_login.message is not none and parse_sshd_login.message.get("result") is not none}}'
+
+      - set:
+          event.action: "ssh-login"
+          event.type: ["start"]
+          event.outcome: "success"
+        filter: '{{parse_sshd_login.message is not none and parse_sshd_login.message.get("result") == "Accepted"}}'
+
+      - set:
+          event.action: "ssh-login-failed"
+          event.type: ["start"]
+          event.outcome: "failure"
+        filter: '{{parse_sshd_login.message is not none and parse_sshd_login.message.get("result") == "Failed"}}'
+
+      - set:
+          event.action: "ssh-login-postponed"
+          event.type: ["info"]
+        filter: '{{parse_sshd_login.message is not none and parse_sshd_login.message.get("result") == "Postponed"}}'
+
+  set_sshd_accepted_key_fields:
+    actions:
+      - set:
+          event.provider: "sshd"
+          event.action: "ssh-key-accepted"
+          event.category: ["authentication"]
+          event.type: ["info"]
+          network.protocol: "ssh"
+          wallix.ssh.key.type: "{{ parse_sshd_accepted_key.message.key_type }}"
+          wallix.ssh.key.fingerprint: "{{ parse_sshd_accepted_key.message.key_fingerprint }}"
+          file.path: "{{ parse_sshd_accepted_key.message.keys_file }}"
+        filter: '{{parse_sshd_accepted_key.message is not none and parse_sshd_accepted_key.message.get("key_fingerprint") is not none}}'
+
+  set_sshd_disconnected_fields:
+    actions:
+      - set:
+          event.provider: "sshd"
+          event.action: "ssh-disconnected"
+          event.category: ["session"]
+          event.type: ["end"]
+          network.protocol: "ssh"
+          user.name: "{{ parse_sshd_disconnected.message.user_name }}"
+          source.ip: "{{ parse_sshd_disconnected.message.src_ip }}"
+          source.port: "{{ parse_sshd_disconnected.message.src_port }}"
+        filter: '{{parse_sshd_disconnected.message is not none and parse_sshd_disconnected.message.get("src_ip") is not none}}'
+
+  set_sshd_kex_error_fields:
+    actions:
+      - set:
+          event.provider: "sshd"
+          event.action: "ssh-kex-error"
+          event.category: ["network"]
+          event.type: ["connection"]
+          event.outcome: "failure"
+          event.reason: "{{ original.message[7:] }}"
+          network.protocol: "ssh"
+
+  set_logind_session_end_fields:
+    actions:
+      - set:
+          event.provider: "systemd-logind"
+          event.action: "session-logged-out"
+          event.category: ["session"]
+          event.type: ["end"]
+          wallix.logind.session.id: "{{ parse_logind_session_logged_out.message.session_id }}"
+        filter: '{{parse_logind_session_logged_out.message is not none and parse_logind_session_logged_out.message.get("session_id") is not none}}'
+
+      - set:
+          event.provider: "systemd-logind"
+          event.action: "session-removed"
+          event.category: ["session"]
+          event.type: ["end"]
+          wallix.logind.session.id: "{{ parse_logind_session_removed.message.session_id }}"
+        filter: '{{parse_logind_session_removed.message is not none and parse_logind_session_removed.message.get("session_id") is not none}}'
+
+  set_pam_env_fields:
+    actions:
+      - set:
+          event.provider: "pam_env"
+          event.reason: "{{ original.message.split(': ', 1)[-1] }}"
