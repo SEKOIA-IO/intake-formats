@@ -79,8 +79,12 @@ pipeline:
     filter: '{{json_event.message.get("category") == "AdvancedHunting-DeviceLogonEvents"}}'
   - name: set_device_network_events_fields
     filter: '{{json_event.message.get("category") == "AdvancedHunting-DeviceNetworkEvents"}}'
+  # Events where the remote endpoint is the sender/initiator and the local device is the receiver/listener:
+  # - DeviceNetworkEvents: InboundConnectionAccepted, InboundConnectionAttempt, InboundConnectionAcknowledged, ListeningConnectionCreated,
+  #   and any ActionType flagged with `"direction": "In"` in AdditionalFields (ConnectionAttempt, ConnectionAcknowledged, *ConnectionInspected, ...)
+  # - DeviceEvents: FirewallInboundConnectionBlocked, FirewallInboundConnectionToAppBlocked
   - name: set_device_network_inbound_connection_fields
-    filter: '{{json_event.message.get("category") == "AdvancedHunting-DeviceNetworkEvents" and (json_event.message.properties.ActionType in ["InboundConnectionAttempt", "InboundConnectionAcknowledged"] or (json_event.message.properties.ActionType in ["ConnectionAttempt", "ConnectionAcknowledged"] and parse_additional_fields.fields.get("direction") == "In"))}}'
+    filter: '{{(json_event.message.get("category") == "AdvancedHunting-DeviceNetworkEvents" and ("InboundConnection" in (json_event.message.properties.ActionType or "") or json_event.message.properties.ActionType == "ListeningConnectionCreated" or parse_additional_fields.fields.get("direction") == "In")) or (json_event.message.get("category") == "AdvancedHunting-DeviceEvents" and "InboundConnection" in (json_event.message.properties.ActionType or ""))}}'
   - name: set_device_network_info_fields
     filter: '{{json_event.message.get("category") == "AdvancedHunting-DeviceNetworkInfo"}}'
   - name: set_device_process_events_fields
@@ -221,11 +225,14 @@ stages:
       - set:
           source.ip: "{{parse_raw_event_data.data.get('SenderIP')}}"
         filter: '{{parse_raw_event_data.data.get("SenderIP")  | is_ipaddress}}'
+      # The RDP session origin of the initiating process is not an endpoint of the reported network connection:
+      # only use it as source when the event carries no LocalIP/RemoteIP connection endpoint.
       - set:
           source.ip: "{{json_event.message.properties.InitiatingProcessRemoteSessionIP}}"
-        filter: '{{json_event.message.properties.get("InitiatingProcessRemoteSessionIP")  | is_ipaddress}}'
+        filter: '{{json_event.message.properties.get("InitiatingProcessRemoteSessionIP")  | is_ipaddress and not json_event.message.properties.get("LocalIP") | is_ipaddress and not json_event.message.properties.get("RemoteIP") | is_ipaddress}}'
       - set:
           source.domain: "{{json_event.message.properties.InitiatingProcessRemoteSessionDeviceName}}"
+        filter: '{{not json_event.message.properties.get("LocalIP") | is_ipaddress and not json_event.message.properties.get("RemoteIP") | is_ipaddress}}'
       - set:
           event.sequence: "{{json_event.message.properties.ReportId}}"
         filter: '{{json_event.message.get("category", "").startswith("AdvancedHunting-Device") and json_event.message.properties.get("ReportId") not in [None, ""]}}'
@@ -273,9 +280,12 @@ stages:
       - set:
           user.roles: '["{{json_event.message.properties.AccountType}}"]'
         filter: '{{json_event.message.properties.get("AccountType")}}'
+      # ECS network.protocol is the application layer protocol, normalized to lowercase.
+      # DeviceNetworkEvents `Protocol` is a transport protocol (Tcp, UdpV4, ...): mapped to network.transport/network.type in set_device_network_events_fields.
+      # "Negotiate" (SPNEGO), "Local" and "Unknown" are not network protocols.
       - set:
-          network.protocol: "{{json_event.message.properties.RequestProtocol or json_event.message.properties.Protocol}}"
-        filter: '{{json_event.message.properties.get("RequestProtocol") != None or (json_event.message.properties.get("Protocol") != None and json_event.message.properties.Protocol != "Negotiate")}}'
+          network.protocol: "{{(json_event.message.properties.RequestProtocol or json_event.message.properties.Protocol) | lower}}"
+        filter: '{{json_event.message.get("category") != "AdvancedHunting-DeviceNetworkEvents" and (json_event.message.properties.RequestProtocol or json_event.message.properties.Protocol) not in [None, "", "Negotiate", "Local", "Unknown"]}}'
       - set:
           email.from.address: >
             {%- set entities = parse_raw_event_data.data.get('Entities')|list -%}
@@ -793,23 +803,61 @@ stages:
           event.category: ["network"]
           source.mac: '{{parse_additional_fields.fields.get("Source Mac")}}'
           destination.mac: '{{parse_additional_fields.fields.get("Destination Mac")}}'
+      # `Protocol` values: Tcp, Udp, Icmp, optionally suffixed with V4/V6 (e.g. TcpV4, UdpV6, IcmpV6)
+      - set:
+          network.transport: >
+            {%- set protocol = json_event.message.properties.Protocol | lower -%}
+            {%- if protocol == "icmpv6" -%}ipv6-icmp
+            {%- elif protocol.endswith("v4") or protocol.endswith("v6") -%}{{ protocol[:-2] }}
+            {%- else -%}{{ protocol }}
+            {%- endif -%}
+        filter: '{{json_event.message.properties.get("Protocol") not in [None, "", "Unknown"]}}'
+      - set:
+          network.type: "ipv4"
+        filter: '{{(json_event.message.properties.get("Protocol") or "").lower().endswith("v4")}}'
+      - set:
+          network.type: "ipv6"
+        filter: '{{(json_event.message.properties.get("Protocol") or "").lower().endswith("v6")}}'
+      # Host-based monitoring: ECS expects "ingress"/"egress" from the device point of view.
+      # Inbound events are overridden to "ingress" in set_device_network_inbound_connection_fields.
+      - set:
+          network.direction: "egress"
+        filter: '{{json_event.message.properties.ActionType in ["ConnectionSuccess", "ConnectionFailed", "ConnectionRequest", "ConnectionAttempt", "ConnectionAcknowledged"] or parse_additional_fields.fields.get("direction") == "Out"}}'
   set_device_network_inbound_connection_fields:
     actions:
+      # The default mapping (Local* -> source.*, Remote* -> destination.*) applies to outbound traffic.
+      # Here the remote endpoint is the sender/initiator, so the endpoints are reset and swapped.
+      - delete:
+          - source.ip
+          - source.port
+          - destination.ip
+          - destination.port
       - set:
           source.mac: '{{parse_additional_fields.fields.get("Destination Mac")}}'
           destination.mac: '{{parse_additional_fields.fields.get("Source Mac")}}'
       - set:
           source.port: "{{json_event.message.properties.RemotePort}}"
-        filter: '{{json_event.message.properties.get("RemotePort") != None}}'
+        filter: '{{json_event.message.properties.get("RemotePort") not in [None, "", 0]}}'
       - set:
           source.ip: "{{json_event.message.properties.RemoteIP}}"
         filter: '{{json_event.message.properties.get("RemoteIP")  | is_ipaddress}}'
       - set:
           destination.port: "{{json_event.message.properties.LocalPort}}"
-        filter: '{{json_event.message.properties.get("LocalPort") != None}}'
+        filter: '{{json_event.message.properties.get("LocalPort") not in [None, "", 0]}}'
       - set:
           destination.ip: "{{json_event.message.properties.LocalIP}}"
         filter: '{{json_event.message.properties.get("LocalIP")  | is_ipaddress}}'
+      # e.g. ListeningConnectionCreated has no remote endpoint
+      - delete:
+          - source
+        filter: "{{ final.source == {} }}"
+      # A listening socket carries no traffic, so no direction is set for it
+      - set:
+          network.direction: "ingress"
+        filter: '{{json_event.message.properties.ActionType != "ListeningConnectionCreated"}}'
+      - delete:
+          - network.direction
+        filter: '{{json_event.message.properties.ActionType == "ListeningConnectionCreated"}}'
   set_device_network_info_fields:
     actions:
       - set:
