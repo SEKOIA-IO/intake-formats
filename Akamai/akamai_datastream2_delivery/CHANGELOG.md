@@ -7,13 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-02
+## [1.0.1] - 2026-12-02
 
 ### Fixed
 
-- Fix source IP mapping (`cliIP` field name)
-- Fix `akamai.datastream2.security_rules` and `akamai.datastream2.cache_status` filters
-- Fix TLS version extraction
 - Fix existing ECS fields that raised a parsing warning on the `-` placeholder:
   - `http.response.body.bytes`
   - `http.response.bytes`
@@ -38,8 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `akamai.datastream2.uncompressed_size`
   - `akamai.datastream2.version`
 
+## [1.0.0] - 2026-10-23
+
 ### Changed
 
 - Map `bytes` to `http.response.bytes`
 - Remove beta flag
 - Add `automation_module_uuid` parameter in the manifest file
+
+### Fixed
+
+- Fix source IP mapping (`cliIP` field name)
+- Fix `akamai.datastream2.security_rules` and `akamai.datastream2.cache_status` filters
+- Fix TLS version extraction
