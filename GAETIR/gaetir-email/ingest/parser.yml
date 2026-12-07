@@ -64,27 +64,31 @@ stages:
           observer.product: Gaetir
           "@timestamp": "{{ parsed_time.datetime }}"
           # event.created is reserved by the native validator. Preserve the source date here.
-          gaetir.emitted_utc: "{{ created_time.datetime }}"
+          gaetir.email.emitted_utc: "{{ created_time.datetime }}"
           email.delivery_timestamp: "{{ delivery_time.datetime }}"
           organization.id: "{{ parsed_event.message.get('tenant_id') }}"
           organization.name: "{{ parsed_event.message.get('customer') }}"
           email.local_id: "{{ parsed_event.message.get('message_id') }}"
           email.message_id: "{{ parsed_event.message.get('internet_message_id') }}"
       - set:
-          gaetir.schema: "{{ parsed_event.message.get('schema') }}"
-          gaetir.event_type: "{{ parsed_event.message.get('event_type') }}"
-          gaetir.event_id: "{{ parsed_event.message.get('event_id') }}"
-          gaetir.correlation_id: "{{ parsed_event.message.get('correlation_id') }}"
-          gaetir.instance_id: "{{ parsed_event.message.get('instance_id') }}"
-          gaetir.release_id: "{{ parsed_event.message.get('release_id') }}"
-          gaetir.release_contract_id: "{{ parsed_event.message.get('release_contract_id') }}"
-          gaetir.policy_version: "{{ parsed_event.message.get('policy_version') }}"
-          gaetir.network_message_id: "{{ parsed_event.message.get('network_message_id') }}"
+          gaetir.email.schema: "{{ parsed_event.message.get('schema') }}"
+          gaetir.email.event_type: "{{ parsed_event.message.get('event_type') }}"
+          gaetir.email.event_id: "{{ parsed_event.message.get('event_id') }}"
+          gaetir.email.correlation_id: "{{ parsed_event.message.get('correlation_id') }}"
+          gaetir.email.instance_id: "{{ parsed_event.message.get('instance_id') }}"
+          gaetir.email.release_id: "{{ parsed_event.message.get('release_id') }}"
+          gaetir.email.release_contract_id: "{{ parsed_event.message.get('release_contract_id') }}"
+          gaetir.email.policy_version: "{{ parsed_event.message.get('policy_version') }}"
+          gaetir.email.network_message_id: "{{ parsed_event.message.get('network_message_id') }}"
       - set:
           email.from.address: "{{ [parsed_event.message.get('sender_address')] }}"
         filter:
           "{{ parsed_event.message.get('sender_address') is string and parsed_event.message.get('sender_address')
           | trim != '' }}"
+      - set:
+          email.sender.address: >-
+            {{ [(parsed_event.message.get('sender').split('<')[-1].split('>')[0] | trim)] | to_json }}
+        filter: "{{ parsed_event.message.get('sender') is string and parsed_event.message.get('sender') | trim != '' }}"
       - set:
           email.to.address: "{{ [parsed_event.message.get('recipient_address')] }}"
         filter:
@@ -105,36 +109,19 @@ stages:
         filter:
           "{{ parsed_event.message.get('sender_domain') is string and parsed_event.message.get('sender_domain')
           | trim != '' }}"
-      - set:
-          related.user:
-            "[{{ parsed_event.message.get('sender_address') | to_json }},{{ parsed_event.message.get('recipient_address')
-            | to_json }}]"
-        filter:
-          "{{ parsed_event.message.get('sender_address') is not none or parsed_event.message.get('recipient_address')
-          is not none }}"
-      - set:
-          related.hosts:
-            "[{% for addr in [parsed_event.message.get('sender_address'), parsed_event.message.get('recipient_address')]
-            if addr is string and '@' in addr %}{{ (addr.rsplit('@',1)[1] | lower) | to_json }},{% endfor %}{%
-            if parsed_event.message.get('sender_domain') %}{{ (parsed_event.message.get('sender_domain') | lower)
-            | to_json }}{% endif %}]"
-        filter:
-          "{{ parsed_event.message.get('sender_address') is not none or parsed_event.message.get('recipient_address')
-          is not none or parsed_event.message.get('sender_domain') is not none }}"
   decision_fields:
     actions:
       - set:
           event.dataset: gaetir.decision
           event.action: "{{ parsed_event.message.get('intended_action') }}"
-          gaetir.verdict: "{{ parsed_event.message.get('verdict') }}"
-          gaetir.processing_status: "{{ parsed_event.message.get('processing_status') }}"
-          gaetir.analysis_reused: "{{ parsed_event.message.get('analysis_reused') }}"
-          gaetir.model_error: "{{ parsed_event.message.get('model_error') }}"
-          gaetir.intended_action: "{{ parsed_event.message.get('intended_action') }}"
-          gaetir.action_status: "{{ parsed_event.message.get('action_status') }}"
-          gaetir.recovery_action_status: "{{ parsed_event.message.get('recovery_action_status') }}"
+          gaetir.email.verdict: "{{ parsed_event.message.get('verdict') }}"
+          gaetir.email.processing_status: "{{ parsed_event.message.get('processing_status') }}"
+          gaetir.email.analysis_reused: "{{ parsed_event.message.get('analysis_reused') }}"
+          gaetir.email.model_error: "{{ parsed_event.message.get('model_error') }}"
+          gaetir.email.action_status: "{{ parsed_event.message.get('action_status') }}"
+          gaetir.email.recovery_action_status: "{{ parsed_event.message.get('recovery_action_status') }}"
       - set:
-          gaetir.reason_codes: "{{ parsed_event.message.get('reason_codes') }}"
+          gaetir.email.reason_codes: "{{ parsed_event.message.get('reason_codes') }}"
         filter:
           "{{ parsed_event.message.get('reason_codes') is sequence and parsed_event.message.get('reason_codes')
           is not string and parsed_event.message.get('reason_codes') | length > 0 }}"
@@ -162,19 +149,28 @@ stages:
       - set:
           event.dataset: gaetir.feedback
           event.action: "{{ parsed_event.message.get('feedback_action') }}"
-          gaetir.alert_class: none
-          gaetir.correlation_basis: "{{ parsed_event.message.get('correlation_basis') }}"
-          gaetir.source_folder: "{{ parsed_event.message.get('source_folder') }}"
-          gaetir.target_folder: "{{ parsed_event.message.get('target_folder') }}"
-          gaetir.feedback: "{{ parsed_event.message.get('feedback') }}"
-          gaetir.actor_basis: "{{ parsed_event.message.get('actor_basis') }}"
-          gaetir.ground_truth_verified: "{{ parsed_event.message.get('ground_truth_verified') }}"
-          gaetir.original_verdict_changed: "{{ parsed_event.message.get('original_verdict_changed') }}"
-          gaetir.previously_processed_by_gaetir:
+          gaetir.email.alert_class: none
+          gaetir.email.correlation_basis: "{{ parsed_event.message.get('correlation_basis') }}"
+          gaetir.email.source_folder: "{{ parsed_event.message.get('source_folder') }}"
+          gaetir.email.target_folder: "{{ parsed_event.message.get('target_folder') }}"
+          gaetir.email.feedback: "{{ parsed_event.message.get('feedback') }}"
+          gaetir.email.actor_basis: "{{ parsed_event.message.get('actor_basis') }}"
+          gaetir.email.ground_truth_verified: "{{ parsed_event.message.get('ground_truth_verified') }}"
+          gaetir.email.original_verdict_changed: "{{ parsed_event.message.get('original_verdict_changed') }}"
+          gaetir.email.previously_processed_by_gaetir:
             "{{ parsed_event.message.get('previously_processed_by_gaetir')
             }}"
   indicators:
     actions:
+      - set:
+          gaetir.email.source_ips: >-
+            {%- set items = [] -%}
+            {%- for item in parsed_event.message.get('source_ips') if item is string -%}
+            {%- if item | is_ipaddress -%}{%- set _ = items.append(item) -%}{%- endif -%}
+            {%- endfor -%}{{ (items | unique | list) or None }}
+        filter: >-
+          {{ parsed_event.message.get('source_ips') is sequence and parsed_event.message.get('source_ips')
+          is not string and parsed_event.message.get('source_ips') is not mapping }}
       - set:
           source.ip:
             "{%- set items = [] -%}{%- for item in parsed_event.message.get('source_ips') if item is string
@@ -192,54 +188,42 @@ stages:
           "{{ parsed_event.message.get('qr_codes') is sequence and parsed_event.message.get('qr_codes')
           is not string and parsed_event.message.get('qr_codes') is not mapping }}"
       - set:
-          gaetir.source_network_indicators:
+          gaetir.email.source_network_indicators:
             "{{ (parsed_event.message.get('source_network_indicators') | select('string')
             | reject('equalto', '') | unique | list) or None }}"
         filter:
           "{{ parsed_event.message.get('source_network_indicators') is sequence and parsed_event.message.get('source_network_indicators')
           is not string and parsed_event.message.get('source_network_indicators') is not mapping }}"
       - set:
-          gaetir.admin_ip_blacklist_hits:
+          gaetir.email.admin_ip_blacklist_hits:
             "{{ (parsed_event.message.get('admin_ip_blacklist_hits') | select('string')
             | reject('equalto', '') | unique | list) or None }}"
         filter:
           "{{ parsed_event.message.get('admin_ip_blacklist_hits') is sequence and parsed_event.message.get('admin_ip_blacklist_hits')
           is not string and parsed_event.message.get('admin_ip_blacklist_hits') is not mapping }}"
       - set:
-          gaetir.qr_codes:
+          gaetir.email.qr_codes:
             "{{ (parsed_event.message.get('qr_codes') | select('string') | reject('equalto',
             '') | unique | list) or None }}"
         filter:
           "{{ parsed_event.message.get('qr_codes') is sequence and parsed_event.message.get('qr_codes')
           is not string and parsed_event.message.get('qr_codes') is not mapping }}"
-      - set:
-          related.ip:
-            "{%- set ips = [] -%}{%- for ip in ((parsed_event.message.get('source_ips') or []) + (parsed_event.message.get('admin_ip_blacklist_hits')
-            or [])) if ip is string -%}{%- if ip | is_ipaddress -%}{%- set _ = ips.append(ip) -%}{%- endif -%}{%-
-            endfor -%}{{ (ips | unique | list) or None }}"
-        filter:
-          "{{ parsed_event.message.get('source_ips') is sequence or parsed_event.message.get('admin_ip_blacklist_hits')
-          is sequence }}"
   attachments:
     # Keep each file together; additional producer keys must not discard the attachment.
     actions:
       - set:
-          email.attachments:
-            "[\n{% for item in parsed_event.message.get('attachments') if item is mapping %}\n  {\"\
-            file\": {\n    {% if item.get('name') is not none %}\"name\": {{ item.name | to_json }},{% endif %}\n\
-            \    {% if item.get('ext') is not none %}\"extension\": {{ item.ext | to_json }},{% endif %}\n    {% if\
-            \ item.get('size_bytes') is not none %}\"size\": {{ item.size_bytes | to_json }},{% endif %}\n    {% if\
-            \ item.get('sha256') is string and item.sha256 | re_match('^[a-fA-F0-9]{64}$') %}\"hash\": {\"sha256\"\
-            : {{ (item.sha256 | lower) | to_json }}},{% endif %}\n  }},\n{% endfor %}]"
-        filter:
-          "{{ parsed_event.message.get('attachments') is sequence and parsed_event.message.get('attachments')
-          is not string and parsed_event.message.get('attachments') is not mapping and parsed_event.message.get('attachments')
-          | length > 0 }}"
-      - set:
-          related.hash:
-            "[{% for item in parsed_event.message.get('attachments') if item is mapping %}{% if item.get('sha256')
-            is string and item.sha256 | re_match('^[a-fA-F0-9]{64}$') %}{{ (item.sha256 | lower) | to_json }},{%
-            endif %}{% endfor %}]"
+          email.attachments: >-
+            {%- set files = [] -%}
+            {%- for item in parsed_event.message.get('attachments') if item is mapping -%}
+            {%- set file = {} -%}
+            {%- if item.get('name') is not none -%}{%- set _ = file.update({'name': item.name}) -%}{%- endif -%}
+            {%- if item.get('ext') is not none -%}{%- set _ = file.update({'extension': item.ext}) -%}{%- endif -%}
+            {%- if item.get('size_bytes') is not none -%}{%- set _ = file.update({'size': item.size_bytes}) -%}{%- endif -%}
+            {%- if item.get('sha256') is string and item.sha256 | re_match('^[a-fA-F0-9]{64}$') -%}
+            {%- set _ = file.update({'hash': {'sha256': item.sha256 | lower}}) -%}
+            {%- endif -%}
+            {%- if file -%}{%- set _ = files.append({'file': file}) -%}{%- endif -%}
+            {%- endfor -%}{{ (files | to_json) if files else None }}
         filter:
           "{{ parsed_event.message.get('attachments') is sequence and parsed_event.message.get('attachments')
           is not string and parsed_event.message.get('attachments') is not mapping and parsed_event.message.get('attachments')
@@ -248,7 +232,7 @@ stages:
     # Operational failures and incomplete inspection are not confirmed threat detections.
     actions:
       - set:
-          gaetir.alert_class:
+          gaetir.email.alert_class:
             "{%- set codes = parsed_event.message.get('reason_codes') or [] -%}
 
             {%- set quarantined = parsed_event.message.get('intended_action') == 'quarantine' and parsed_event.message.get('action_status')
@@ -265,11 +249,11 @@ stages:
             or parsed_event.message.get('model_error') is sameas true else 'none'))) }}"
       - set:
           event.kind: alert
-        filter: "{{ final.gaetir.alert_class in ['threat_quarantined','threat_unconfirmed'] }}"
+        filter: "{{ final.gaetir.email.alert_class in ['threat_quarantined','threat_unconfirmed'] }}"
   unknown_schema:
     actions:
       - set:
-          gaetir.schema: "{{ parsed_event.message.get('schema') }}"
+          gaetir.email.schema: "{{ parsed_event.message.get('schema') }}"
           event.provider: Gaetir
           event.category:
             - email
