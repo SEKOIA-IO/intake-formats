@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-26
+
 ### Added
 
-- Map AnyConnect roaming client identities to `host.name`, `host.hostname`, and
-  `host.ip` to improve endpoint search and asset correlation.
-- Prefer the roaming-client hostname in DNS smart descriptions when available.
+- Extract the user's full name and email from the most granular identity
+  - ECS fields: `user.full_name`, `user.email`
+- Set the host name from the `Anyconnect Roaming Client` identity
+  - ECS fields: `host.name`, `host.hostname`
