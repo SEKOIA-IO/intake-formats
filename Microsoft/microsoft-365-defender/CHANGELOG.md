@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.13] - 2026-12-02
+
+### Added
+
+- Parse new ECS fields by cross-checking [Microsoft Defender XDR official documentation](https://learn.microsoft.com/en-us/defender-xdr/) with [ECS official documentation](https://www.elastic.co/docs/reference/ecs)
+  - `network.direction`: set to `ingress` for inbound connections (same events as the `source.*`/`destination.*` fix below, except `ListeningConnectionCreated`) and to `egress` for outbound `DeviceNetworkEvents` connections (`ConnectionSuccess`, `ConnectionFailed`, `ConnectionRequest`, `ConnectionAttempt`, `ConnectionAcknowledged`, or `"direction": "Out"`)
+  - `network.transport`: map from raw field `Protocol` in `DeviceNetworkEvents` events, lowercased and without the `V4`/`V6` suffix (`TcpV4` -> `tcp`, `IcmpV6` -> `ipv6-icmp`)
+  - `network.type`: map from the `V4`/`V6` suffix of raw field `Protocol` in `DeviceNetworkEvents` events (`ipv4`, `ipv6`)
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `destination.ip`: map from raw field `LocalIP` for inbound connections initiated by the remote device (`InboundConnectionAccepted` and `"direction": "In"` events in `DeviceNetworkEvents`, `FirewallInboundConnectionBlocked` and `FirewallInboundConnectionToAppBlocked` in `DeviceEvents`) and for `ListeningConnectionCreated` events
+  - `destination.port`: map from raw field `LocalPort` for inbound connections initiated by the remote device (`InboundConnectionAccepted` and `"direction": "In"` events in `DeviceNetworkEvents`, `FirewallInboundConnectionBlocked` and `FirewallInboundConnectionToAppBlocked` in `DeviceEvents`) and for `ListeningConnectionCreated` events
+  - `network.protocol`: lowercase the value, stop mapping the transport protocol (`Tcp`, `TcpV4`, ...) of `DeviceNetworkEvents` events (now in `network.transport`), and skip the non-network values `Local` and `Unknown` of raw field `RequestProtocol`
+  - `source.domain`: stop overriding with raw field `InitiatingProcessRemoteSessionDeviceName` when the event already carries `LocalIP`/`RemoteIP` connection endpoints
+  - `source.ip`: map from raw field `RemoteIP` for inbound connections initiated by the remote device (`InboundConnectionAccepted` and `"direction": "In"` events in `DeviceNetworkEvents`, `FirewallInboundConnectionBlocked` and `FirewallInboundConnectionToAppBlocked` in `DeviceEvents`), and stop overriding with raw field `InitiatingProcessRemoteSessionIP` when the event already carries `LocalIP`/`RemoteIP` connection endpoints
+  - `source.port`: map from raw field `RemotePort` for inbound connections initiated by the remote device (`InboundConnectionAccepted` and `"direction": "In"` events in `DeviceNetworkEvents`, `FirewallInboundConnectionBlocked` and `FirewallInboundConnectionToAppBlocked` in `DeviceEvents`)
+
 ## [1.0.12] - 2026-10-29
 
 ### Changed
