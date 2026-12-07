@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-02
+
+### Added
+
+- Parse new ECS fields:
+  - `log.level`: identify the severity marker (e.g. `[INF]`) sent between the `[origin ...]` block and the key/value payload
+- Parse new custom fields:
+  - `veeam.job.object_name`: identify the object display name from `<Property internal="Name">` in `ChangesXML`
+
+### Fixed
+
+- Isolate `ChangesXML` from the key/value payload before KV parsing so the `id=` inside the XML is no longer treated as a new key
+- Accept an optional severity marker (e.g. `[INF]`) between the `[origin ...]` block and the key/value payload in the transport pattern
+- Fix existing custom fields:
+  - `veeam.job.object`: extract the object ID from `<object id="...">` instead of the truncated `<changes><object` value, keep non-XML values as-is, and leave it unset when the XML has no object ID
+
 ## [1.0.1] - 2026-10-23
 
 ### Added

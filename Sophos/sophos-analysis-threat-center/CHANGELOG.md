@@ -7,19 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 2023-09-20 - 1.0.2
+## [1.0.3] - 2026-11-30
+
+### Changed
+
+- Update the description: tenants upgraded to Sophos Fusion must use the Sophos Fusion format
+
+## [1.0.2] - 2023-09-20
 
 ### Changed
 
 - Fix extraction of ml_score_data
 
-## 2023-09-19 - 1.0.1
+## [1.0.1] - 2023-09-19
 
 ### Added
 
 - Extract ml_score_data, global_rep, pua_score, process identifier
 
-## 2023-07-11 - 1.0.0
+## [1.0.0] - 2023-07-11
 
 ### Added
 
