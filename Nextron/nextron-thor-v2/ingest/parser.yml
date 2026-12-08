@@ -30,6 +30,19 @@ pipeline:
         output_field: user
         pattern: "Running as user: %{GREEDYDATA:name}"
 
+  # IOC signatures pack the IOC set metadata into `ref`:
+  # "<IOC set name> <YYYY-MM-DD> <reference> (<tags>)", e.g. "FreeMilk Campaign
+  # 2024-12-10 https://www.paloaltonetworks.com/... (SUSP)". YARA/Sigma
+  # signatures carry these values in dedicated fields and a plain ref.
+  - name: grok_ioc_ref
+    filter: '{{parsed_event.message.get("reasons") not in [none, []] and (parsed_event.message.reasons[0].get("signature") or {}).get("ref") is string and (parsed_event.message.reasons[0].get("signature") or {}).get("rulename") in [none, ""]}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{parsed_event.message.reasons[0].signature.ref}}"
+        output_field: ioc
+        pattern: '^%{DATA:name} (?<date>\d{4}-\d{2}-\d{2}) %{DATA:reference}(?: \(%{DATA:tags}\))?$'
+
   - name: set_common_fields
   - name: set_taxonomy
   - name: set_rule_fields
@@ -259,7 +272,6 @@ stages:
           rule.name: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("rulename", "")}}'
           rule.id: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("rulename", "")}}'
           rule.uuid: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("id", "")}}'
-          rule.reference: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("ref", "")}}'
           rule.description: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("description", "")}}'
           rule.author: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("author", "")}}'
           rule.category: '{{parsed_event.message.reasons[0].get("sigclass", "")}}'
@@ -267,16 +279,32 @@ stages:
           nextron.thor.reason_count: "{{parsed_event.message.reasons | length}}"
           nextron.thor.rule_date: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("ruledate", "")}}'
 
+      # ECS rule.reference is a URL. THOR IOC refs are free text that may embed
+      # one ("Adfind ... 2022-10-04 http://www.joeware.net/freetools/ (RANSOM)"),
+      # so keep the first http(s) word only; "-" or "Internal Research" give none.
+      - set:
+          rule.reference: '{% set urls = [] %}{% for w in (((parsed_event.message.reasons[0].get("signature") or {}).get("ref") or "") | string).split() %}{% if w.startswith(("http://", "https://")) and urls.append(w.rstrip("),;")) %}{% endif %}{% endfor %}{{urls[0] if urls else ""}}'
+        filter: '{{"http://" in (((parsed_event.message.reasons[0].get("signature") or {}).get("ref") or "") | string) or "https://" in (((parsed_event.message.reasons[0].get("signature") or {}).get("ref") or "") | string)}}'
+
+      # the signature ref verbatim when it holds more than a bare URL: for IOCs
+      # it carries the IOC set name, date, reference and tags, split below
+      - set:
+          nextron.thor.signature_ref: "{{parsed_event.message.reasons[0].signature.ref}}"
+        filter: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("ref") not in [none, "", "-"] and parsed_event.message.reasons[0].signature.ref != final.get("rule", {}).get("reference")}}'
+
       - set:
           nextron.thor.signature_tags: "{{parsed_event.message.reasons[0].signature.tags}}"
         filter: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("tags") not in [none, []]}}'
+      - set:
+          nextron.thor.signature_tags: '{{grok_ioc_ref.ioc.tags.split(", ")}}'
+        filter: '{{grok_ioc_ref.ioc is not none and grok_ioc_ref.ioc.get("tags") not in [none, ""] and final.get("nextron", {}).get("thor", {}).get("signature_tags") in [none, []]}}'
 
       # MITRE ATT&CK technique tags: THOR tags its YARA and Sigma signatures
-      # with "T1059" / "T1059_001"; the sub-technique becomes "T1059.001".
-      # Other tags ("SUSP", "SCRIPT", ...) are ignored.
+      # and IOC sets with "T1059" / "T1059_001"; the sub-technique becomes
+      # "T1059.001". Other tags ("SUSP", "SCRIPT", ...) are ignored.
       - set:
-          threat.technique.id: '{% set ids = [] %}{% for t in parsed_event.message.reasons[0].signature.tags %}{% set u = t | string | upper %}{% if u[:1] == "T" and u[1:5].isdigit() and (u | length == 5 or (u | length == 9 and u[5] in "._" and u[6:].isdigit())) %}{% if ids.append(u.replace("_", ".")) %}{% endif %}{% endif %}{% endfor %}[{% for i in ids | unique %}"{{i}}"{% if not loop.last %},{% endif %}{% endfor %}]'
-        filter: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("tags") not in [none, []]}}'
+          threat.technique.id: '{% set ids = [] %}{% for t in final.nextron.thor.signature_tags %}{% set u = t | string | upper %}{% if u[:1] == "T" and u[1:5].isdigit() and (u | length == 5 or (u | length == 9 and u[5] in "._" and u[6:].isdigit())) %}{% if ids.append(u.replace("_", ".")) %}{% endif %}{% endif %}{% endfor %}[{% for i in ids | unique %}"{{i}}"{% if not loop.last %},{% endif %}{% endfor %}]'
+        filter: '{{final.get("nextron", {}).get("thor", {}).get("signature_tags") not in [none, []]}}'
       - delete:
           - threat
         filter: '{{final.get("threat", {}).get("technique", {}).get("id") in [none, "", []]}}'
@@ -289,6 +317,15 @@ stages:
       - set:
           rule.description: '{{parsed_event.message.reasons[0].get("name", "").split(" / ")[1:] | join(" / ")}}'
         filter: '{{(parsed_event.message.reasons[0].get("signature") or {}).get("description") in [none, ""] and " / " in parsed_event.message.reasons[0].get("name", "")}}'
+
+      # IOC signatures: the IOC set name describes the rule, and its date is
+      # the rule date
+      - set:
+          rule.description: "{{grok_ioc_ref.ioc.name}}"
+        filter: '{{grok_ioc_ref.ioc is not none and grok_ioc_ref.ioc.get("name") not in [none, ""] and final.get("rule", {}).get("description") in [none, ""]}}'
+      - set:
+          nextron.thor.rule_date: "{{grok_ioc_ref.ioc.date}}"
+        filter: '{{grok_ioc_ref.ioc is not none and grok_ioc_ref.ioc.get("date") not in [none, ""] and final.get("nextron", {}).get("thor", {}).get("rule_date") in [none, ""]}}'
 
       # Reasons without a signature rulename (heuristics/IOCs) keep the human
       # readable composite name rather than an empty rule.name.
