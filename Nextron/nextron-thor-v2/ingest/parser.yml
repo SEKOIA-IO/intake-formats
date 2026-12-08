@@ -300,11 +300,16 @@ stages:
         filter: '{{grok_ioc_ref.ioc is not none and grok_ioc_ref.ioc.get("tags") not in [none, ""] and final.get("nextron", {}).get("thor", {}).get("signature_tags") in [none, []]}}'
 
       # MITRE ATT&CK technique tags: THOR tags its YARA and Sigma signatures
-      # and IOC sets with "T1059" / "T1059_001"; the sub-technique becomes
-      # "T1059.001". Other tags ("SUSP", "SCRIPT", ...) are ignored.
+      # and IOC sets with "T1059" / "T1059_001". ECS keeps the parent technique
+      # ("T1059") in threat.technique.id and the full sub-technique ("T1059.001")
+      # in threat.technique.subtechnique.id. Other tags ("SUSP", ...) are ignored.
       - set:
-          threat.technique.id: '{% set ids = [] %}{% for t in final.nextron.thor.signature_tags %}{% set u = t | string | upper %}{% if u[:1] == "T" and u[1:5].isdigit() and (u | length == 5 or (u | length == 9 and u[5] in "._" and u[6:].isdigit())) %}{% if ids.append(u.replace("_", ".")) %}{% endif %}{% endif %}{% endfor %}[{% for i in ids | unique %}"{{i}}"{% if not loop.last %},{% endif %}{% endfor %}]'
+          threat.technique.id: '{% set ids = [] %}{% for t in final.nextron.thor.signature_tags %}{% set u = t | string | upper %}{% if u[:1] == "T" and u[1:5].isdigit() and (u | length == 5 or (u | length == 9 and u[5] in "._" and u[6:].isdigit())) %}{% if ids.append(u[:5]) %}{% endif %}{% endif %}{% endfor %}[{% for i in ids | unique %}"{{i}}"{% if not loop.last %},{% endif %}{% endfor %}]'
+          threat.technique.subtechnique.id: '{% set ids = [] %}{% for t in final.nextron.thor.signature_tags %}{% set u = t | string | upper %}{% if u[:1] == "T" and u[1:5].isdigit() and u | length == 9 and u[5] in "._" and u[6:].isdigit() %}{% if ids.append(u.replace("_", ".")) %}{% endif %}{% endif %}{% endfor %}[{% for i in ids | unique %}"{{i}}"{% if not loop.last %},{% endif %}{% endfor %}]'
         filter: '{{final.get("nextron", {}).get("thor", {}).get("signature_tags") not in [none, []]}}'
+      - delete:
+          - threat.technique.subtechnique
+        filter: '{{final.get("threat", {}).get("technique", {}).get("subtechnique", {}).get("id") in [none, "", []]}}'
       - delete:
           - threat
         filter: '{{final.get("threat", {}).get("technique", {}).get("id") in [none, "", []]}}'
