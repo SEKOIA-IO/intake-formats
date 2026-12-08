@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2026-12-08
+
+### Added
+
+- Keep the sshproxy session identifier `psid` as `wallix.psid`, to correlate the events of a proxied SSH session (e.g. `INCOMING_CONNECTION` and `DISCONNECTION`)
+- Add smart descriptions for sshproxy events, including those that carry no user nor IP (e.g. `DISCONNECTION`)
+
 ## [Unreleased] - 2026-11-16
 
 ### Added
