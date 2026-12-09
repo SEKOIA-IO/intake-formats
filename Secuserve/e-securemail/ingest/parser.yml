@@ -31,7 +31,6 @@ stages:
       - set:
           "@timestamp": "{{parsed_event.message.stamp_filter | to_rfc3339}}"
           event.start: "{{parsed_event.message.stamp_queued | to_rfc3339}}"
-          email.local_id: '{{parsed_event.message.message_id | trim("<>")}}'
           email.subject: "{{parsed_event.message.subject}}"
           event.action: "{{parsed_event.message.action}}"
           event.reason: "{{parsed_event.message.verdict}}"
@@ -45,6 +44,10 @@ stages:
       - set:
           email.message_id: '{{parsed_event.message.message_id | trim("<>")}}'
         filter: '{{"@" in parsed_event.message.get("message_id", "")}}'
+
+      - set:
+          email.local_id: "{{parsed_event.message.message_id}}"
+        filter: '{{parsed_event.message.get("message_id") != None and "@" not in parsed_event.message.message_id}}'
 
       - set:
           email.from.address: '["{{parsed_event.message.header_from}}"]'
@@ -112,6 +115,14 @@ stages:
           error.message: "{{parsed_event.message.delivery_info}}"
         filter: '{{parsed_event.message.delivery_status in ["bounced", "rejected", "disconnected"]}}'
 
+      # the SMTP reply code opens delivery_info, or follows "said:" when the
+      # recipient server refused the message
+      - set:
+          error.code: >-
+            {%- set reply = parsed_event.message.delivery_info.split(" said: ", 1) | last -%}
+            {%- if reply | re_match("^[2-5][0-9][0-9]([ -]|$)") -%}{{ reply[:3] }}{%- endif -%}
+        filter: '{{parsed_event.message.delivery_status in ["bounced", "rejected", "disconnected"] and parsed_event.message.get("delivery_info") != None}}'
+
       - translate:
         dictionary:
           "sent": "success"
@@ -127,20 +138,24 @@ stages:
 
   set_attachments:
     actions:
+      # unnamed parts are the bodies of the message, not attachments
       - set:
           email.attachments: >
             [
               {% for part in parsed_event.message.message_parts %}
+              {% if part.name %}
               {
                 "file": {
-                  {% if part.name %}"name": {{part.name | tojson}},{% endif %}
+                  "name": {{part.name | tojson}},
                   {% if part.content_type %}"mime_type": {{part.content_type | tojson}},{% endif %}
                   {% if part.size %}"size": {{part.size}},{% endif %}
                   {% if part.sha1 %}"hash": {"sha1": {{part.sha1 | tojson}}},{% endif %}
                 }
               },
+              {% endif %}
               {% endfor %}
             ]
+        filter: '{{parsed_event.message.message_parts | selectattr("name") | list | length > 0}}'
 
       - set:
           secuserve.e_securemail.qrcode: "true"
