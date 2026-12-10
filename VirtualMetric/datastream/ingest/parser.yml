@@ -1,0 +1,1033 @@
+name: virtualmetric-datastream
+
+# VirtualMetric DataStream sends each event as one JSON object in Elastic Common Schema (ECS).
+#
+# Events that DataStream normalized through Microsoft ASIM carry `event.schema_version`. ASIM keeps
+# some things in other fields than ECS does (the account that logged on is `destination.user`, and a
+# new process is `target.process`), so the `normalized_*` stages map those events one field at a
+# time. Every other event is copied field set by field set, as the Beats formats do.
+#
+# Sekoia keeps the fields its taxonomy defines and drops the rest. The raw event stays in `message`.
+#
+# DataStream's Sekoia pack sends ECS values. Routes built from older DataStream content, such as the
+# Elastic pack, send some ASIM and CEF values instead (`network.protocol: TCP`, `event.severity: Low`
+# and no `event.category`). The format turns those into the values the Sekoia pack sends.
+pipeline:
+  - name: parsed_event
+    external:
+      name: json.parse-json
+      properties:
+        input_field: "{{original.message}}"
+        output_field: message
+
+  - name: ecs_fields
+    filter: "{{ not (parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined) }}"
+
+  - name: normalized_fields
+    filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined }}"
+
+  - name: common_fields
+
+  - name: windows_fields
+    filter: "{{ parsed_event.message.winlog is mapping }}"
+
+  - name: windows_security
+    filter: '{{ parsed_event.message.winlog is mapping and parsed_event.message.winlog.channel == "Security" }}'
+
+  - name: windows_system
+    filter: '{{ parsed_event.message.winlog is mapping and parsed_event.message.winlog.channel == "System" }}'
+
+  - name: windows_sysmon
+    filter: '{{ parsed_event.message.winlog is mapping and parsed_event.message.winlog.channel == "Microsoft-Windows-Sysmon/Operational" }}'
+
+  - name: windows_dns_log
+    filter: '{{ parsed_event.message.winlog.event_data is mapping and parsed_event.message.event.provider == "Windows-DNS-Log" }}'
+
+  - name: normalized_dns
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.schema is not defined or parsed_event.message.event.schema == "Dns") and parsed_event.message.dns.question is mapping }}'
+
+  - name: normalized_authentication
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "Authentication" }}'
+
+  - name: normalized_process
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "ProcessEvent" }}'
+
+  - name: normalized_audit
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "AuditEvent" }}'
+
+  - name: fortigate_cef_traffic
+    filter: '{{ not (parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined) and parsed_event.message.observer is mapping and parsed_event.message.observer.vendor == "Fortinet" and ((parsed_event.message.cef is mapping and parsed_event.message.cef.device_event_category is string and parsed_event.message.cef.device_event_category.startswith("traffic:")) or (parsed_event.message.event is mapping and parsed_event.message.event.category is string and parsed_event.message.event.category.startswith("traffic:"))) }}'
+
+  - name: older_categories
+    filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.category is not defined or parsed_event.message.event.category is string or parsed_event.message.event.type is string) }}"
+
+stages:
+  # Events that are ECS already: copy each field set whole.
+  ecs_fields:
+    actions:
+      - set:
+          agent: "{{parsed_event.message.agent}}"
+          client: "{{parsed_event.message.client}}"
+          cloud: "{{parsed_event.message.cloud}}"
+          container: "{{parsed_event.message.container}}"
+          data_stream: "{{parsed_event.message.data_stream}}"
+          destination: "{{parsed_event.message.destination}}"
+          dll: "{{parsed_event.message.dll}}"
+          dns: "{{parsed_event.message.dns}}"
+          email: "{{parsed_event.message.email}}"
+          error: "{{parsed_event.message.error}}"
+          faas: "{{parsed_event.message.faas}}"
+          file: "{{parsed_event.message.file}}"
+          group: "{{parsed_event.message.group}}"
+          host: "{{parsed_event.message.host}}"
+          http: "{{parsed_event.message.http}}"
+          labels: "{{parsed_event.message.labels}}"
+          log: "{{parsed_event.message.log}}"
+          network: "{{parsed_event.message.network}}"
+          observer: "{{parsed_event.message.observer}}"
+          orchestrator: "{{parsed_event.message.orchestrator}}"
+          organization: "{{parsed_event.message.organization}}"
+          package: "{{parsed_event.message.package}}"
+          process: "{{parsed_event.message.process}}"
+          registry: "{{parsed_event.message.registry}}"
+          related: "{{parsed_event.message.related}}"
+          rule: "{{parsed_event.message.rule}}"
+          server: "{{parsed_event.message.server}}"
+          service: "{{parsed_event.message.service}}"
+          source: "{{parsed_event.message.source}}"
+          span: "{{parsed_event.message.span}}"
+          tags: "{{parsed_event.message.tags}}"
+          threat: "{{parsed_event.message.threat}}"
+          tls: "{{parsed_event.message.tls}}"
+          trace: "{{parsed_event.message.trace}}"
+          transaction: "{{parsed_event.message.transaction}}"
+          url: "{{parsed_event.message.url}}"
+          user_agent: "{{parsed_event.message.user_agent}}"
+          vulnerability: "{{parsed_event.message.vulnerability}}"
+
+      # DataStream writes an empty user object on events that have no user.
+      - set:
+          user: "{{parsed_event.message.user}}"
+        filter: "{{ parsed_event.message.user is mapping and parsed_event.message.user | length > 0 }}"
+
+      - set:
+          event.duration: "{{parsed_event.message.event.duration}}"
+        filter: "{{ parsed_event.message.event.duration is number }}"
+
+      # Older routes send some CEF values in other forms. They write protocols in capitals, the IP
+      # protocol number ("6") as the transport and the direction as a number (0 inbound, 1 outbound).
+      - set:
+          network.protocol: "{{parsed_event.message.network.protocol | lower}}"
+          network.transport: "{{parsed_event.message.network.transport | lower}}"
+        filter: "{{ parsed_event.message.network is mapping }}"
+
+      - translate:
+        dictionary:
+          "1": icmp
+          "6": tcp
+          "17": udp
+          "47": gre
+          "50": esp
+          "58": ipv6-icmp
+          "132": sctp
+        mapping:
+          parsed_event.message.network.transport: network.transport
+
+      - translate:
+        dictionary:
+          "0": inbound
+          "1": outbound
+        mapping:
+          parsed_event.message.network.direction: network.direction
+
+  # Events DataStream normalized through ASIM: map each field to its ECS meaning.
+  normalized_fields:
+    actions:
+      # Older routes send ASIM's event subtype, such as Service, as the kind.
+      - set:
+          event.kind: event
+        filter: '{{ parsed_event.message.event.kind not in ["alert", "asset", "enrichment", "event", "metric", "pipeline_error", "signal", "state"] }}'
+
+      # Older routes send no action when the device gave no Allow or Deny.
+      - set:
+          event.action: "{{parsed_event.message.dvc.original.action}}"
+        filter: "{{ parsed_event.message.event.action is not defined }}"
+
+      - set:
+          log.level: "{{parsed_event.message.log.level}}"
+          network.bytes: "{{parsed_event.message.network.bytes}}"
+          network.community_id: "{{parsed_event.message.network.community_id}}"
+          network.packets: "{{parsed_event.message.network.packets}}"
+
+      - set:
+          network.protocol: "{{(parsed_event.message.network.protocol or parsed_event.message.network.application) | lower}}"
+          network.transport: "{{parsed_event.message.network.transport | lower}}"
+          network.type: "{{parsed_event.message.network.type | lower}}"
+        filter: '{{ parsed_event.message.network.type is defined or parsed_event.message.network.transport | lower not in ["ipv4", "ipv6"] }}'
+
+      # Older routes put the IP version in network.transport, the transport in network.protocol and
+      # the application protocol in network.application.
+      - set:
+          network.protocol: "{{parsed_event.message.network.application | lower}}"
+          network.transport: "{{parsed_event.message.network.protocol | lower}}"
+          network.type: "{{parsed_event.message.network.transport | lower}}"
+        filter: '{{ parsed_event.message.network.type is not defined and parsed_event.message.network.transport | lower in ["ipv4", "ipv6"] }}'
+
+      - set:
+          network.direction: "{{parsed_event.message.network.direction | lower}}"
+        filter: '{{ parsed_event.message.network.direction is string and parsed_event.message.network.direction | lower in ["inbound", "outbound", "internal", "external", "ingress", "egress", "unknown"] }}'
+
+      # Older routes write Local for traffic that stays inside the network.
+      - set:
+          network.direction: internal
+        filter: '{{ parsed_event.message.network.direction is string and parsed_event.message.network.direction | lower == "local" }}'
+
+      - set:
+          source.bytes: "{{parsed_event.message.source.bytes}}"
+          source.domain: "{{parsed_event.message.source.fqdn or parsed_event.message.source.hostname or parsed_event.message.source.domain}}"
+          source.mac: "{{parsed_event.message.source.mac}}"
+          source.packets: "{{parsed_event.message.source.packets}}"
+          source.port: "{{parsed_event.message.source.port}}"
+          source.user.email: "{{parsed_event.message.source.user.email}}"
+          source.user.id: "{{parsed_event.message.source.user.id}}"
+          source.user.name: "{{parsed_event.message.source.user.name}}"
+          destination.bytes: "{{parsed_event.message.destination.bytes}}"
+          destination.domain: "{{parsed_event.message.destination.fqdn or parsed_event.message.destination.hostname or parsed_event.message.destination.domain}}"
+          destination.mac: "{{parsed_event.message.destination.mac}}"
+          destination.packets: "{{parsed_event.message.destination.packets}}"
+          destination.port: "{{parsed_event.message.destination.port}}"
+          observer.egress.interface.name: "{{parsed_event.message.destination.interface or parsed_event.message.destination.nat.interface}}"
+          observer.hostname: "{{parsed_event.message.observer.hostname}}"
+          observer.ingress.interface.name: "{{parsed_event.message.source.interface or parsed_event.message.source.nat.interface}}"
+          observer.mac: "{{parsed_event.message.observer.mac}}"
+          observer.name: "{{parsed_event.message.observer.name}}"
+          observer.os.name: "{{parsed_event.message.observer.os.name}}"
+          observer.os.version: "{{parsed_event.message.observer.os.version}}"
+          observer.product: "{{parsed_event.message.observer.product}}"
+          observer.vendor: "{{parsed_event.message.observer.vendor}}"
+          observer.version: "{{parsed_event.message.observer.version}}"
+
+      # ASIM writes "-" when a source has no address.
+      - set:
+          source.ip: "{{parsed_event.message.source.ip}}"
+        filter: "{{ parsed_event.message.source.ip | is_ipaddress }}"
+
+      - set:
+          destination.ip: "{{parsed_event.message.destination.ip}}"
+        filter: "{{ parsed_event.message.destination.ip | is_ipaddress }}"
+
+      - set:
+          observer.ip: "{{parsed_event.message.observer.ip}}"
+        filter: "{{ parsed_event.message.observer.ip | is_ipaddress }}"
+
+      # A translation to 0.0.0.0 means the session was not translated.
+      - set:
+          source.nat.ip: "{{parsed_event.message.source.nat.ip}}"
+          source.nat.port: "{{parsed_event.message.source.nat.port}}"
+        filter: '{{ parsed_event.message.source.nat.ip | is_ipaddress and parsed_event.message.source.nat.ip != "0.0.0.0" }}'
+
+      - set:
+          destination.nat.ip: "{{parsed_event.message.destination.nat.ip}}"
+          destination.nat.port: "{{parsed_event.message.destination.nat.port}}"
+        filter: '{{ parsed_event.message.destination.nat.ip | is_ipaddress and parsed_event.message.destination.nat.ip != "0.0.0.0" }}'
+
+      - set:
+          observer.ingress.zone: "{{parsed_event.message.src.zone}}"
+        filter: '{{ parsed_event.message.src.zone is string and parsed_event.message.src.zone not in ["", "undefined"] }}'
+
+      - set:
+          observer.egress.zone: "{{parsed_event.message.dst.zone}}"
+        filter: '{{ parsed_event.message.dst.zone is string and parsed_event.message.dst.zone not in ["", "undefined"] }}'
+
+      # The user who acted. ASIM writes "-" when there is none.
+      - set:
+          user.domain: "{{parsed_event.message.user.domain}}"
+          user.name: "{{parsed_event.message.user.name}}"
+        filter: '{{ parsed_event.message.user.name is string and parsed_event.message.user.name != "-" and "\\" not in parsed_event.message.user.name }}'
+
+      - set:
+          user.domain: '{{ parsed_event.message.user.name.split("\\", 1)[0] }}'
+          user.name: '{{ parsed_event.message.user.name.split("\\", 1)[1] }}'
+        filter: '{{ parsed_event.message.user.name is string and "\\" in parsed_event.message.user.name }}'
+
+      - set:
+          user.email: "{{parsed_event.message.user.email}}"
+          user.group.id: "{{parsed_event.message.user.group.id}}"
+          user.group.name: "{{parsed_event.message.user.group.name}}"
+          user.id: "{{parsed_event.message.user.id}}"
+
+      - set:
+          destination.user.email: "{{parsed_event.message.destination.user.email}}"
+          destination.user.id: "{{parsed_event.message.destination.user.id}}"
+          destination.user.name: "{{parsed_event.message.destination.user.name}}"
+        filter: '{{ parsed_event.message.event.schema != "Authentication" }}'
+
+      # Hashes are written in small letters, as Sekoia's Windows formats write them.
+      - set:
+          process.command_line: "{{parsed_event.message.process.args}}"
+          process.hash.md5: "{{parsed_event.message.process.hash.md5 | lower}}"
+          process.hash.sha1: "{{parsed_event.message.process.hash.sha1 | lower}}"
+          process.hash.sha256: "{{parsed_event.message.process.hash.sha256 | lower}}"
+          process.parent.command_line: "{{parsed_event.message.process.parent.args}}"
+          process.parent.pid: "{{parsed_event.message.process.parent.pid}}"
+          process.pid: "{{parsed_event.message.process.pid}}"
+          process.title: "{{parsed_event.message.process.title}}"
+          process.working_directory: "{{parsed_event.message.process.working_directory}}"
+
+      # ASIM gives the full path as the process name.
+      - set:
+          process.name: "{{parsed_event.message.process.name | basename}}"
+        filter: "{{ parsed_event.message.process.name is string }}"
+
+      - set:
+          process.executable: "{{parsed_event.message.process.executable or parsed_event.message.process.name}}"
+        filter: '{{ parsed_event.message.process.executable is string or (parsed_event.message.process.name is string and ("\\" in parsed_event.message.process.name or "/" in parsed_event.message.process.name)) }}'
+
+      - set:
+          process.parent.name: "{{parsed_event.message.process.parent.name | basename}}"
+        filter: "{{ parsed_event.message.process.parent.name is string }}"
+
+      - set:
+          file.directory: "{{parsed_event.message.file.directory}}"
+          file.extension: "{{parsed_event.message.file.extension}}"
+          file.hash.md5: "{{parsed_event.message.file.hash.md5 | lower}}"
+          file.hash.sha1: "{{parsed_event.message.file.hash.sha1 | lower}}"
+          file.hash.sha256: "{{parsed_event.message.file.hash.sha256 | lower}}"
+          file.hash.sha512: "{{parsed_event.message.file.hash.sha512 | lower}}"
+          file.mime_type: "{{parsed_event.message.file.mime_type}}"
+          file.name: "{{parsed_event.message.file.name}}"
+          file.path: "{{parsed_event.message.file.path}}"
+          file.size: "{{parsed_event.message.file.size}}"
+          registry.key: "{{parsed_event.message.registry.key}}"
+          registry.value: "{{parsed_event.message.registry.value}}"
+          dns.id: "{{parsed_event.message.dns.id}}"
+          dns.question.class: "{{parsed_event.message.dns.question.class}}"
+          dns.question.name: "{{parsed_event.message.dns.question.name}}"
+          dns.question.type: "{{parsed_event.message.dns.question.type}}"
+          dns.response_code: "{{parsed_event.message.dns.response_code}}"
+          http.request.method: "{{parsed_event.message.http.request.method}}"
+          http.request.referrer: "{{parsed_event.message.http.request.referrer}}"
+          http.response.mime_type: "{{parsed_event.message.http.content.format}}"
+          http.response.status_code: "{{parsed_event.message.http.response.status_code}}"
+          http.version: "{{parsed_event.message.http.version}}"
+          url.domain: "{{parsed_event.message.url.domain}}"
+          url.extension: "{{parsed_event.message.url.extension}}"
+          url.original: "{{parsed_event.message.url.original or parsed_event.message.url.full}}"
+          url.path: "{{parsed_event.message.url.path}}"
+          url.port: "{{parsed_event.message.url.port}}"
+          url.query: "{{parsed_event.message.url.query}}"
+          url.scheme: "{{parsed_event.message.url.scheme}}"
+          user_agent.original: "{{parsed_event.message.user_agent.original or parsed_event.message.user_agent.name}}"
+
+      # Some sources give only the path; ECS keeps url.full for a whole URL.
+      - set:
+          url.full: "{{parsed_event.message.url.full}}"
+        filter: '{{ parsed_event.message.url.full is string and "://" in parsed_event.message.url.full }}'
+
+      - set:
+          rule.name: "{{parsed_event.message.rule}}"
+        filter: "{{ parsed_event.message.rule is string }}"
+
+      - set:
+          rule.category: "{{parsed_event.message.rule.category}}"
+          rule.name: "{{parsed_event.message.rule.name}}"
+          rule.id: "{{parsed_event.message.rule.number | string}}"
+        filter: "{{ parsed_event.message.rule is mapping }}"
+
+      # Older routes put the firewall policy number under network.rule.
+      - set:
+          rule.id: "{{parsed_event.message.network.rule.number | string}}"
+        filter: "{{ (parsed_event.message.rule is not mapping or parsed_event.message.rule.number is not defined) and parsed_event.message.network is mapping and parsed_event.message.network.rule is mapping and parsed_event.message.network.rule.number is defined }}"
+
+  # Fields that mean the same thing in every DataStream event.
+  common_fields:
+    actions:
+      - set:
+          "@timestamp": "{{parsed_event.message['@timestamp']}}"
+          event.action: "{{parsed_event.message.event.action}}"
+          event.code: "{{parsed_event.message.event.code}}"
+          event.dataset: "{{parsed_event.message.event.dataset}}"
+          event.end: "{{parsed_event.message.event.end}}"
+          event.hash: "{{parsed_event.message.event.hash}}"
+          event.ingested: "{{parsed_event.message.event.ingested}}"
+          event.module: "{{parsed_event.message.event.module}}"
+          event.provider: "{{parsed_event.message.event.provider}}"
+          event.reference: "{{parsed_event.message.event.reference}}"
+          event.risk_score: "{{parsed_event.message.event.risk_score}}"
+          event.sequence: "{{parsed_event.message.event.sequence}}"
+          event.start: "{{parsed_event.message.event.start}}"
+          event.timezone: "{{parsed_event.message.event.timezone}}"
+          event.url: "{{parsed_event.message.event.url}}"
+
+      # Only ECS lists. Older routes send a CEF event's own category text, or an ASIM event type.
+      - set:
+          event.category: "{{parsed_event.message.event.category}}"
+        filter: "{{ parsed_event.message.event.category is iterable and parsed_event.message.event.category is not string and parsed_event.message.event.category is not mapping }}"
+
+      - set:
+          event.type: "{{parsed_event.message.event.type}}"
+        filter: "{{ parsed_event.message.event.type is iterable and parsed_event.message.event.type is not string and parsed_event.message.event.type is not mapping }}"
+
+      # ASIM writes "NA" when a source gives no reason.
+      - set:
+          event.reason: "{{parsed_event.message.event.reason}}"
+        filter: '{{ parsed_event.message.event.reason is string and parsed_event.message.event.reason not in ["", "NA", "N/A", "-"] }}'
+
+      # Normalized events sometimes hold an object here; ECS wants the original text.
+      - set:
+          event.original: "{{parsed_event.message.event.original}}"
+        filter: "{{ parsed_event.message.event.original is string }}"
+
+      # Only the kinds ECS allows. The agent's DNS events say "file".
+      - translate:
+        dictionary:
+          alert: alert
+          asset: asset
+          enrichment: enrichment
+          event: event
+          metric: metric
+          pipeline_error: pipeline_error
+          signal: signal
+          state: state
+        mapping:
+          parsed_event.message.event.kind: event.kind
+
+      # Older routes write the outcome with a capital letter, and ASIM's Partial and NA.
+      - translate:
+        dictionary:
+          success: success
+          Success: success
+          failure: failure
+          Failure: failure
+          unknown: unknown
+          Partial: unknown
+          NA: unknown
+        mapping:
+          parsed_event.message.event.outcome: event.outcome
+
+      - set:
+          event.severity: "{{parsed_event.message.event.severity | int}}"
+        filter: "{{ parsed_event.message.event.severity is number or (parsed_event.message.event.severity is string and parsed_event.message.event.severity.isdigit()) }}"
+
+      # Older routes send severity words. They get the numbers that the Sekoia pack uses, and the
+      # word goes to log.level as the pack does.
+      - translate:
+        dictionary:
+          Informational: "0"
+          Low: "0"
+          Medium: "4"
+          High: "7"
+        mapping:
+          parsed_event.message.event.severity: event.severity
+
+      - set:
+          log.level: "{{parsed_event.message.event.severity | lower}}"
+        filter: "{{ (parsed_event.message.log is not mapping or parsed_event.message.log.level is not defined) and parsed_event.message.event.severity is string and not parsed_event.message.event.severity.isdigit() }}"
+
+  # Windows events as the DataStream agent reads them, which is how Sekoia (All) sends them. The
+  # event's own fields are under winlog.event_data, or winlog.user_data for a few events such as a
+  # cleared log. They are kept whole in action.properties, as Sekoia's Windows formats keep them, and
+  # the common ones are mapped to ECS as well. Windows writes "-" for an empty field.
+  windows_fields:
+    actions:
+      - set:
+          action.properties: "{{parsed_event.message.winlog.event_data or parsed_event.message.winlog.user_data}}"
+          action.record_id: "{{parsed_event.message.winlog.record_id}}"
+          action.type: "{{parsed_event.message.winlog.channel}}"
+          action.outcome: "{{final.event.outcome}}"
+          log.hostname: "{{parsed_event.message.host.name}}"
+
+      - set:
+          action.id: "{{parsed_event.message.event.code | int}}"
+        filter: "{{ parsed_event.message.event.code is string and parsed_event.message.event.code.isdigit() }}"
+
+      # The account that acted (the subject) goes to `user`, as in Sekoia's Windows formats.
+      - set:
+          user.domain: '{{ parsed_event.message.winlog.event_data.SubjectDomainName if parsed_event.message.winlog.event_data.SubjectDomainName != "-" else "" }}'
+          user.id: '{{ parsed_event.message.winlog.event_data.SubjectUserSid if parsed_event.message.winlog.event_data.SubjectUserSid != "-" else "" }}'
+          user.name: '{{ parsed_event.message.winlog.event_data.SubjectUserName if parsed_event.message.winlog.event_data.SubjectUserName != "-" else "" }}'
+        filter: "{{ parsed_event.message.winlog.event_data.SubjectUserName is string }}"
+
+      - set:
+          user.domain: "{{parsed_event.message.winlog.user_data.SubjectDomainName}}"
+          user.id: "{{parsed_event.message.winlog.user_data.SubjectUserSid}}"
+          user.name: "{{parsed_event.message.winlog.user_data.SubjectUserName}}"
+        filter: "{{ parsed_event.message.winlog.event_data is not mapping and parsed_event.message.winlog.user_data.SubjectUserName is string }}"
+
+      # The account the event is about, such as the account that logged on, goes to `user.target`.
+      # In a group event the target is the group, which windows_security maps.
+      - set:
+          user.target.domain: '{{ parsed_event.message.winlog.event_data.TargetDomainName if parsed_event.message.winlog.event_data.TargetDomainName != "-" else "" }}'
+          user.target.id: '{{ (parsed_event.message.winlog.event_data.TargetUserSid or parsed_event.message.winlog.event_data.TargetSid) if (parsed_event.message.winlog.event_data.TargetUserSid or parsed_event.message.winlog.event_data.TargetSid) != "-" else "" }}'
+          user.target.name: '{{ parsed_event.message.winlog.event_data.TargetUserName if parsed_event.message.winlog.event_data.TargetUserName != "-" else "" }}'
+        filter: '{{ parsed_event.message.winlog.event_data.TargetUserName is string and not (parsed_event.message.winlog.channel == "Security" and parsed_event.message.event.code in ["4727", "4728", "4729", "4730", "4731", "4732", "4733", "4734", "4735", "4737", "4744", "4745", "4746", "4747", "4748", "4749", "4750", "4751", "4752", "4753", "4754", "4755", "4756", "4757", "4758", "4759", "4760", "4761", "4762", "4763", "4764", "4799"]) }}'
+
+      # The address, port and computer name that a logon came from.
+      - set:
+          source.address: "{{parsed_event.message.winlog.event_data.IpAddress.removeprefix('::ffff:')}}"
+          source.ip: "{{parsed_event.message.winlog.event_data.IpAddress.removeprefix('::ffff:')}}"
+        filter: "{{ parsed_event.message.winlog.event_data.IpAddress | is_ipaddress }}"
+
+      - set:
+          source.port: "{{parsed_event.message.winlog.event_data.IpPort | int}}"
+        filter: '{{ parsed_event.message.winlog.event_data.IpPort is string and parsed_event.message.winlog.event_data.IpPort.isdigit() and parsed_event.message.winlog.event_data.IpPort != "0" }}'
+
+      - set:
+          source.domain: "{{parsed_event.message.winlog.event_data.WorkstationName or parsed_event.message.winlog.event_data.Workstation}}"
+        filter: '{{ (parsed_event.message.winlog.event_data.WorkstationName or parsed_event.message.winlog.event_data.Workstation) is string and (parsed_event.message.winlog.event_data.WorkstationName or parsed_event.message.winlog.event_data.Workstation) not in ["", "-"] }}'
+
+      # The process the event names, such as the one that asked for a logon. A new process (4688)
+      # names itself in other fields, which windows_security maps.
+      - set:
+          process.executable: "{{parsed_event.message.winlog.event_data.ProcessName}}"
+          process.name: "{{parsed_event.message.winlog.event_data.ProcessName | basename}}"
+        filter: '{{ parsed_event.message.winlog.event_data.ProcessName is string and parsed_event.message.winlog.event_data.ProcessName not in ["", "-"] }}'
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.ProcessId | int(base=16)}}"
+        filter: '{{ parsed_event.message.winlog.event_data.ProcessName is string and parsed_event.message.winlog.event_data.ProcessName not in ["", "-"] and parsed_event.message.winlog.event_data.ProcessId is string and parsed_event.message.winlog.event_data.ProcessId.startswith("0x") and parsed_event.message.winlog.event_data.ProcessId != "0x0" }}'
+
+      - set:
+          process.executable: "{{parsed_event.message.winlog.event_data.CallerProcessName}}"
+          process.name: "{{parsed_event.message.winlog.event_data.CallerProcessName | basename}}"
+        filter: '{{ parsed_event.message.winlog.event_data.CallerProcessName is string and parsed_event.message.winlog.event_data.CallerProcessName not in ["", "-"] }}'
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.CallerProcessId | int(base=16)}}"
+        filter: '{{ parsed_event.message.winlog.event_data.CallerProcessName is string and parsed_event.message.winlog.event_data.CallerProcessName not in ["", "-"] and parsed_event.message.winlog.event_data.CallerProcessId is string and parsed_event.message.winlog.event_data.CallerProcessId.startswith("0x") and parsed_event.message.winlog.event_data.CallerProcessId != "0x0" }}'
+
+      - set:
+          service.name: "{{parsed_event.message.winlog.event_data.ServiceName}}"
+        filter: '{{ parsed_event.message.winlog.event_data.ServiceName is string and parsed_event.message.winlog.event_data.ServiceName not in ["", "-"] }}'
+
+      # The file or registry key that an object access event names.
+      - set:
+          file.name: "{{parsed_event.message.winlog.event_data.ObjectName | basename}}"
+          file.path: "{{parsed_event.message.winlog.event_data.ObjectName}}"
+        filter: '{{ parsed_event.message.winlog.event_data.ObjectType == "File" and parsed_event.message.winlog.event_data.ObjectName is string and parsed_event.message.winlog.event_data.ObjectName not in ["", "-"] }}'
+
+      - set:
+          registry.path: "{{parsed_event.message.winlog.event_data.ObjectName}}"
+        filter: '{{ parsed_event.message.winlog.event_data.ObjectType == "Key" and parsed_event.message.winlog.event_data.ObjectName is string and parsed_event.message.winlog.event_data.ObjectName not in ["", "-"] }}'
+
+  # Events of the Security log. The categories and types are the ones Elastic's Windows integration
+  # sets, which Sekoia's Winlogbeat format keeps.
+  windows_security:
+    actions:
+      # A new process (4688) names itself in NewProcessName and NewProcessId, and the process that
+      # started it in ParentProcessName and ProcessId.
+      - set:
+          process.command_line: "{{parsed_event.message.winlog.event_data.CommandLine}}"
+          process.executable: "{{parsed_event.message.winlog.event_data.NewProcessName}}"
+          process.name: "{{parsed_event.message.winlog.event_data.NewProcessName | basename}}"
+        filter: '{{ parsed_event.message.event.code == "4688" and parsed_event.message.winlog.event_data.NewProcessName is string }}'
+
+      - set:
+          process.parent.executable: "{{parsed_event.message.winlog.event_data.ParentProcessName}}"
+          process.parent.name: "{{parsed_event.message.winlog.event_data.ParentProcessName | basename}}"
+        filter: '{{ parsed_event.message.event.code == "4688" and parsed_event.message.winlog.event_data.ParentProcessName is string }}'
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.NewProcessId | int(base=16)}}"
+        filter: '{{ parsed_event.message.event.code == "4688" and parsed_event.message.winlog.event_data.NewProcessId is string and parsed_event.message.winlog.event_data.NewProcessId.startswith("0x") }}'
+
+      - set:
+          process.parent.pid: "{{parsed_event.message.winlog.event_data.ProcessId | int(base=16)}}"
+        filter: '{{ parsed_event.message.event.code == "4688" and parsed_event.message.winlog.event_data.ProcessId is string and parsed_event.message.winlog.event_data.ProcessId.startswith("0x") }}'
+
+      # In a group event the target is the group, and the member is the account that was added or
+      # removed.
+      - set:
+          group.domain: '{{ parsed_event.message.winlog.event_data.TargetDomainName if parsed_event.message.winlog.event_data.TargetDomainName != "-" else "" }}'
+          group.id: '{{ parsed_event.message.winlog.event_data.TargetSid if parsed_event.message.winlog.event_data.TargetSid != "-" else "" }}'
+          group.name: "{{parsed_event.message.winlog.event_data.TargetUserName}}"
+          user.target.id: '{{ parsed_event.message.winlog.event_data.MemberSid if parsed_event.message.winlog.event_data.MemberSid != "-" else "" }}'
+        filter: '{{ parsed_event.message.event.code in ["4727", "4728", "4729", "4730", "4731", "4732", "4733", "4734", "4735", "4737", "4744", "4745", "4746", "4747", "4748", "4749", "4750", "4751", "4752", "4753", "4754", "4755", "4756", "4757", "4758", "4759", "4760", "4761", "4762", "4763", "4764", "4799"] and parsed_event.message.winlog.event_data.TargetUserName is string }}'
+
+      # A domain member is named by its distinguished name, such as CN=User1,CN=Users,DC=example,DC=com.
+      - set:
+          user.target.name: '{{ parsed_event.message.winlog.event_data.MemberName.split(",")[0][3:] }}'
+        filter: '{{ parsed_event.message.event.code in ["4728", "4729", "4732", "4733", "4746", "4747", "4751", "4752", "4756", "4757", "4761", "4762"] and parsed_event.message.winlog.event_data.MemberName is string and parsed_event.message.winlog.event_data.MemberName.upper().startswith("CN=") }}'
+
+      - translate:
+        dictionary:
+          "1102": ["iam"]
+          "4624": ["authentication"]
+          "4625": ["authentication"]
+          "4634": ["authentication"]
+          "4647": ["authentication"]
+          "4648": ["authentication"]
+          "4672": ["iam"]
+          "4688": ["process"]
+          "4689": ["process"]
+          "4697": ["iam", "configuration"]
+          "4720": ["iam"]
+          "4722": ["iam"]
+          "4723": ["iam"]
+          "4724": ["iam"]
+          "4725": ["iam"]
+          "4726": ["iam"]
+          "4727": ["iam"]
+          "4728": ["iam"]
+          "4729": ["iam"]
+          "4730": ["iam"]
+          "4731": ["iam"]
+          "4732": ["iam"]
+          "4733": ["iam"]
+          "4734": ["iam"]
+          "4735": ["iam"]
+          "4737": ["iam"]
+          "4738": ["iam"]
+          "4740": ["iam"]
+          "4754": ["iam"]
+          "4755": ["iam"]
+          "4756": ["iam"]
+          "4757": ["iam"]
+          "4758": ["iam"]
+          "4767": ["iam"]
+          "4768": ["authentication"]
+          "4769": ["authentication"]
+          "4771": ["authentication"]
+          "4776": ["authentication"]
+          "4798": ["iam"]
+          "4799": ["iam"]
+        mapping:
+          parsed_event.message.event.code: event.category
+
+      - translate:
+        dictionary:
+          "1102": ["admin", "change"]
+          "4624": ["start"]
+          "4625": ["start"]
+          "4634": ["end"]
+          "4647": ["end"]
+          "4648": ["start"]
+          "4672": ["admin"]
+          "4688": ["start"]
+          "4689": ["end"]
+          "4697": ["admin", "change"]
+          "4720": ["user", "creation"]
+          "4722": ["user", "change"]
+          "4723": ["user", "change"]
+          "4724": ["user", "change"]
+          "4725": ["user", "deletion"]
+          "4726": ["user", "deletion"]
+          "4727": ["group", "creation"]
+          "4728": ["group", "change"]
+          "4729": ["group", "change"]
+          "4730": ["group", "deletion"]
+          "4731": ["group", "creation"]
+          "4732": ["group", "change"]
+          "4733": ["group", "change"]
+          "4734": ["group", "deletion"]
+          "4735": ["group", "change"]
+          "4737": ["group", "change"]
+          "4738": ["user", "change"]
+          "4740": ["user", "change"]
+          "4754": ["group", "creation"]
+          "4755": ["group", "change"]
+          "4756": ["group", "change"]
+          "4757": ["group", "change"]
+          "4758": ["group", "deletion"]
+          "4767": ["user", "change"]
+          "4768": ["start"]
+          "4769": ["start"]
+          "4771": ["start"]
+          "4776": ["start"]
+          "4798": ["user", "info"]
+          "4799": ["group", "info"]
+        mapping:
+          parsed_event.message.event.code: event.type
+
+  # Events of the System log: a new service, and a log that was cleared.
+  windows_system:
+    actions:
+      # ImagePath is the command that starts the new service.
+      - set:
+          process.command_line: "{{parsed_event.message.winlog.event_data.ImagePath}}"
+        filter: '{{ parsed_event.message.event.code == "7045" and parsed_event.message.winlog.event_data.ImagePath is string }}'
+
+      - translate:
+        dictionary:
+          "104": ["iam"]
+          "7045": ["iam", "configuration"]
+        mapping:
+          parsed_event.message.event.code: event.category
+
+      - translate:
+        dictionary:
+          "104": ["admin", "change"]
+          "7045": ["admin", "change"]
+        mapping:
+          parsed_event.message.event.code: event.type
+
+  # Sysmon events, when the agent collects the Sysmon log. Image is the process that acted. In a
+  # process access (10) or a remote thread (8), the process that acted is SourceImage. The process it
+  # opened stays in action.properties.
+  windows_sysmon:
+    actions:
+      - set:
+          process.command_line: "{{parsed_event.message.winlog.event_data.CommandLine}}"
+          process.executable: "{{parsed_event.message.winlog.event_data.Image or parsed_event.message.winlog.event_data.SourceImage}}"
+          process.parent.command_line: "{{parsed_event.message.winlog.event_data.ParentCommandLine}}"
+          process.parent.executable: "{{parsed_event.message.winlog.event_data.ParentImage}}"
+          process.working_directory: "{{parsed_event.message.winlog.event_data.CurrentDirectory}}"
+          dns.question.name: "{{parsed_event.message.winlog.event_data.QueryName}}"
+          file.path: "{{parsed_event.message.winlog.event_data.TargetFilename}}"
+          network.transport: "{{parsed_event.message.winlog.event_data.Protocol | lower}}"
+          registry.path: "{{parsed_event.message.winlog.event_data.TargetObject}}"
+
+      # Sysmon writes "-" for a host name it could not find.
+      - set:
+          source.domain: "{{parsed_event.message.winlog.event_data.SourceHostname}}"
+        filter: '{{ parsed_event.message.winlog.event_data.SourceHostname is string and parsed_event.message.winlog.event_data.SourceHostname not in ["", "-"] }}'
+
+      - set:
+          destination.domain: "{{parsed_event.message.winlog.event_data.DestinationHostname}}"
+        filter: '{{ parsed_event.message.winlog.event_data.DestinationHostname is string and parsed_event.message.winlog.event_data.DestinationHostname not in ["", "-"] }}'
+
+      - set:
+          process.name: "{{(parsed_event.message.winlog.event_data.Image or parsed_event.message.winlog.event_data.SourceImage) | basename}}"
+        filter: "{{ parsed_event.message.winlog.event_data.Image is string or parsed_event.message.winlog.event_data.SourceImage is string }}"
+
+      # The library that a process loaded (7).
+      - set:
+          dll.path: "{{parsed_event.message.winlog.event_data.ImageLoaded}}"
+          dll.name: "{{parsed_event.message.winlog.event_data.ImageLoaded | basename}}"
+        filter: '{{ parsed_event.message.event.code == "7" and parsed_event.message.winlog.event_data.ImageLoaded is string }}'
+
+      - set:
+          process.parent.name: "{{parsed_event.message.winlog.event_data.ParentImage | basename}}"
+        filter: "{{ parsed_event.message.winlog.event_data.ParentImage is string }}"
+
+      - set:
+          file.name: "{{parsed_event.message.winlog.event_data.TargetFilename | basename}}"
+        filter: "{{ parsed_event.message.winlog.event_data.TargetFilename is string }}"
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.ProcessId | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.ProcessId is string and parsed_event.message.winlog.event_data.ProcessId.isdigit() }}"
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.SourceProcessId | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.ProcessId is not defined and parsed_event.message.winlog.event_data.SourceProcessId is string and parsed_event.message.winlog.event_data.SourceProcessId.isdigit() }}"
+
+      - set:
+          process.parent.pid: "{{parsed_event.message.winlog.event_data.ParentProcessId | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.ParentProcessId is string and parsed_event.message.winlog.event_data.ParentProcessId.isdigit() }}"
+
+      # Sysmon names the account as DOMAIN\name.
+      - set:
+          user.domain: '{{ parsed_event.message.winlog.event_data.User.split("\\", 1)[0] }}'
+          user.name: '{{ parsed_event.message.winlog.event_data.User.split("\\", 1)[1] }}'
+        filter: '{{ parsed_event.message.winlog.event_data.User is string and "\\" in parsed_event.message.winlog.event_data.User }}'
+
+      - set:
+          source.ip: "{{parsed_event.message.winlog.event_data.SourceIp}}"
+        filter: "{{ parsed_event.message.winlog.event_data.SourceIp | is_ipaddress }}"
+
+      - set:
+          destination.ip: "{{parsed_event.message.winlog.event_data.DestinationIp}}"
+        filter: "{{ parsed_event.message.winlog.event_data.DestinationIp | is_ipaddress }}"
+
+      - set:
+          source.port: "{{parsed_event.message.winlog.event_data.SourcePort | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.SourcePort is string and parsed_event.message.winlog.event_data.SourcePort.isdigit() }}"
+
+      - set:
+          destination.port: "{{parsed_event.message.winlog.event_data.DestinationPort | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.DestinationPort is string and parsed_event.message.winlog.event_data.DestinationPort.isdigit() }}"
+
+      # The category and type of each Sysmon event. They are the values Elastic's Sysmon integration
+      # sets, with three changes for Sekoia's category rules. Sekoia has no library category, so 7 (a
+      # loaded library) is only a process change. Sekoia's file category has no access type, so 15 (a
+      # file stream created) is a creation and 18 (a pipe connected) is info.
+      - translate:
+        dictionary:
+          "1": ["process"]
+          "2": ["file"]
+          "3": ["network"]
+          "4": ["process"]
+          "5": ["process"]
+          "6": ["driver"]
+          "7": ["process"]
+          "8": ["process"]
+          "9": ["process"]
+          "10": ["process"]
+          "11": ["file"]
+          "12": ["configuration", "registry"]
+          "13": ["configuration", "registry"]
+          "14": ["configuration", "registry"]
+          "15": ["file"]
+          "16": ["configuration"]
+          "17": ["file"]
+          "18": ["file"]
+          "19": ["process"]
+          "20": ["process"]
+          "21": ["process"]
+          "22": ["network"]
+          "23": ["file"]
+          "25": ["process"]
+          "26": ["file"]
+          "27": ["file"]
+          "28": ["file"]
+          "29": ["file"]
+        mapping:
+          parsed_event.message.event.code: event.category
+
+      - translate:
+        dictionary:
+          "1": ["start"]
+          "2": ["change"]
+          "3": ["start", "connection", "protocol"]
+          "4": ["change"]
+          "5": ["end"]
+          "6": ["start"]
+          "7": ["change"]
+          "8": ["change"]
+          "9": ["access"]
+          "10": ["access"]
+          "11": ["creation"]
+          "12": ["change"]
+          "13": ["change"]
+          "14": ["change"]
+          "15": ["creation"]
+          "16": ["change"]
+          "17": ["creation"]
+          "18": ["info"]
+          "19": ["info"]
+          "20": ["change"]
+          "21": ["access"]
+          "22": ["connection", "protocol", "info"]
+          "23": ["deletion"]
+          "25": ["change"]
+          "26": ["deletion"]
+          "27": ["creation"]
+          "28": ["deletion"]
+          "29": ["creation"]
+        mapping:
+          parsed_event.message.event.code: event.type
+
+  # Microsoft DNS Server's debug log, which the agent reads from a file. Its fields are under
+  # winlog.event_data too, but the record names no channel and no event code.
+  windows_dns_log:
+    actions:
+      - set:
+          dns.id: "{{parsed_event.message.winlog.event_data.xid_hex}}"
+          dns.question.class: "{{parsed_event.message.winlog.event_data.question_class}}"
+          dns.question.name: "{{parsed_event.message.winlog.event_data.question_name}}"
+          dns.question.type: "{{parsed_event.message.winlog.event_data.question_type}}"
+          dns.response_code: "{{parsed_event.message.winlog.event_data.response_code}}"
+          dns.type: "{{parsed_event.message.winlog.event_data.type}}"
+          event.category: ["network"]
+          event.code: "{{parsed_event.message.winlog.event_data.EventCode}}"
+          event.type: ["protocol"]
+          network.protocol: "dns"
+          network.transport: "{{parsed_event.message.winlog.event_data.network_transport | lower}}"
+
+      - translate:
+        dictionary:
+          success: success
+          failure: failure
+        mapping:
+          parsed_event.message.winlog.event_data.outcome: event.outcome
+
+      - set:
+          source.ip: "{{parsed_event.message.winlog.event_data.source_ip}}"
+        filter: "{{ parsed_event.message.winlog.event_data.source_ip | is_ipaddress }}"
+
+      - set:
+          source.port: "{{parsed_event.message.winlog.event_data.source_port | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.source_port is string and parsed_event.message.winlog.event_data.source_port.isdigit() }}"
+
+      - set:
+          destination.ip: "{{parsed_event.message.winlog.event_data.destination_ip}}"
+        filter: "{{ parsed_event.message.winlog.event_data.destination_ip | is_ipaddress }}"
+
+      - set:
+          destination.port: "{{parsed_event.message.winlog.event_data.destination_port | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.destination_port is string and parsed_event.message.winlog.event_data.destination_port.isdigit() }}"
+
+  normalized_dns:
+    actions:
+      - set:
+          network.protocol: "dns"
+
+      - set:
+          dns.response_code: '{{ {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}.get(parsed_event.message.dns.response.code | int) }}'
+        filter: "{{ parsed_event.message.dns.response_code is not defined and parsed_event.message.dns.response.code is defined }}"
+
+  # Sekoia's Windows formats name the account that acted in `user` and the account that logged on in
+  # `user.target`. ASIM names the account that logged on in `destination.user`.
+  normalized_authentication:
+    actions:
+      # ASIM writes "-" when there is no account name.
+      - set:
+          user.target.name: "{{parsed_event.message.destination.user.name}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and parsed_event.message.destination.user.name not in ["", "-"] and "\\" not in parsed_event.message.destination.user.name }}'
+
+      - set:
+          user.target.domain: '{{ parsed_event.message.destination.user.name.split("\\", 1)[0] }}'
+          user.target.name: '{{ parsed_event.message.destination.user.name.split("\\", 1)[1] }}'
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name }}'
+
+      # Some sources send the account's domain in a field of its own. An account name in the form
+      # DOMAIN\name already gives the domain.
+      - set:
+          user.target.domain: "{{parsed_event.message.destination.user.domain}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.domain is string and parsed_event.message.destination.user.domain not in ["", "-"] and not (parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name) }}'
+
+      - set:
+          user.target.email: "{{parsed_event.message.destination.user.email}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.email is string and parsed_event.message.destination.user.email not in ["", "-"] }}'
+
+      - set:
+          user.target.id: "{{parsed_event.message.destination.user.id}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and (parsed_event.message.destination.user.id is number or (parsed_event.message.destination.user.id is string and parsed_event.message.destination.user.id not in ["", "-"])) }}'
+
+  # ASIM names the new process `target.process` and the process that started it `process`.
+  # DataStream turns each capital letter in these ASIM field names into a dot and a small letter. For
+  # example, TargetProcessCommandLine arrives as target.process.command.line, and
+  # TargetProcessSHA256 arrives as target.process.s.h.a256.
+  normalized_process:
+    actions:
+      # The acting process started the new one, so it becomes the parent.
+      - set:
+          process.parent.command_line: "{{final.process.command_line}}"
+          process.parent.executable: "{{final.process.executable}}"
+          process.parent.hash.md5: "{{final.process.hash.md5}}"
+          process.parent.hash.sha1: "{{final.process.hash.sha1}}"
+          process.parent.hash.sha256: "{{final.process.hash.sha256}}"
+          process.parent.name: "{{final.process.name}}"
+          process.parent.pid: "{{final.process.pid}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and (parsed_event.message.target.process.name is string or parsed_event.message.target.process.id is defined) }}"
+
+      - delete:
+          - process.command_line
+          - process.executable
+          - process.hash
+          - process.name
+          - process.pid
+          - process.title
+          - process.working_directory
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and (parsed_event.message.target.process.name is string or parsed_event.message.target.process.id is defined) }}"
+
+      - set:
+          process.name: "{{parsed_event.message.target.process.name | basename}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.name is string }}"
+
+      - set:
+          process.executable: "{{parsed_event.message.target.process.name}}"
+        filter: '{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.name is string and ("\\" in parsed_event.message.target.process.name or "/" in parsed_event.message.target.process.name) }}'
+
+      - set:
+          process.pid: "{{parsed_event.message.target.process.id}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.id is defined }}"
+
+      - set:
+          process.command_line: "{{parsed_event.message.target.process.command.line}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.command is mapping }}"
+
+      - set:
+          process.working_directory: "{{parsed_event.message.target.process.current.directory}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.current is mapping }}"
+
+      - set:
+          process.hash.md5: "{{parsed_event.message.target.process.m.d5 | lower}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.m is mapping }}"
+
+      - set:
+          process.hash.sha1: "{{parsed_event.message.target.process.s.h.a1 | lower}}"
+          process.hash.sha256: "{{parsed_event.message.target.process.s.h.a256 | lower}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.s is mapping and parsed_event.message.target.process.s.h is mapping }}"
+
+  # DataStream's event.action holds ASIM's event type here, such as Delete. ASIM's operation, such
+  # as Delete Logs, is the action that was audited.
+  normalized_audit:
+    actions:
+      - set:
+          event.action: "{{parsed_event.message.operation}}"
+        filter: "{{ parsed_event.message.operation is string }}"
+
+  # FortiGate traffic logs that reach Sekoia in CEF name their kind in the CEF category, such as
+  # "traffic:forward". They are network connections.
+  fortigate_cef_traffic:
+    actions:
+      - set:
+          event.category: ["network"]
+          event.type: ["connection"]
+
+  # Older routes send ASIM's event type in event.type and no event.category. These are the
+  # categories and types that the Sekoia pack sets. An event that has an ECS category list but still
+  # has ASIM's event type gets them too.
+  older_categories:
+    actions:
+      - set:
+          event.category: ["network"]
+          event.type: ["connection"]
+        filter: '{{ parsed_event.message.event.schema == "NetworkSession" }}'
+
+      - set:
+          event.type: ["connection", "allowed"]
+        filter: '{{ parsed_event.message.event.schema == "NetworkSession" and parsed_event.message.event.action == "Allow" }}'
+
+      - set:
+          event.type: ["connection", "denied"]
+        filter: '{{ parsed_event.message.event.schema == "NetworkSession" and parsed_event.message.event.action in ["Deny", "Drop", "Drop ICMP", "Reset", "Reset Source", "Reset Destination", "Reset Both"] }}'
+
+      - set:
+          event.category: ["web"]
+          event.type: ["access"]
+        filter: '{{ parsed_event.message.event.schema == "WebSession" }}'
+
+      - set:
+          event.category: ["network"]
+          event.type: ["protocol"]
+        filter: '{{ (parsed_event.message.event.schema is not defined or parsed_event.message.event.schema == "Dns") and parsed_event.message.dns.question is mapping }}'
+
+      - set:
+          event.category: ["authentication"]
+          event.type: ["info"]
+        filter: '{{ parsed_event.message.event.schema == "Authentication" }}'
+
+      - translate:
+        dictionary:
+          Logon: ["start"]
+          Logoff: ["end"]
+        mapping:
+          parsed_event.message.event.type: event.type
+        filter: '{{ parsed_event.message.event.schema == "Authentication" }}'
+
+      - set:
+          event.category: ["process"]
+          event.type: ["info"]
+        filter: '{{ parsed_event.message.event.schema == "ProcessEvent" }}'
+
+      - translate:
+        dictionary:
+          ProcessCreated: ["start"]
+          ProcessTerminated: ["end"]
+        mapping:
+          parsed_event.message.event.type: event.type
+        filter: '{{ parsed_event.message.event.schema == "ProcessEvent" }}'
+
+      - set:
+          event.category: ["configuration"]
+          event.type: ["info"]
+        filter: '{{ parsed_event.message.event.schema == "AuditEvent" }}'
+
+      - translate:
+        dictionary:
+          Create: ["creation"]
+          Delete: ["deletion"]
+          Read: ["access"]
+          Set: ["change"]
+          Update: ["change"]
+          Write: ["change"]
+          Enable: ["change"]
+          Disable: ["change"]
+          Install: ["change"]
+          Clear: ["change"]
+        mapping:
+          parsed_event.message.event.type: event.type
+        filter: '{{ parsed_event.message.event.schema == "AuditEvent" }}'
