@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-10
+
+### Added
+
+- Parse plain-text session logs (job started/stopped and session completed messages):
+  - Parse new ECS fields: `@timestamp`, `event.category`, `event.outcome`, `event.reason`, `event.type`, `host.name`, `log.level`, `observer.hostname`
+  - Parse new custom fields: `veeam.job.id`, `veeam.job.mode`, `veeam.job.name`
+
+### Fixed
+
+- Accept plain-text messages after the `[origin ...]` block in the transport pattern instead of requiring a key/value payload
+
 ## [1.0.2] - 2026-12-02
 
 ### Added
