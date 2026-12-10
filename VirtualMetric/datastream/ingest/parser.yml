@@ -59,7 +59,7 @@ pipeline:
     filter: '{{ not (parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined) and parsed_event.message.observer is mapping and parsed_event.message.observer.vendor == "Fortinet" and ((parsed_event.message.cef is mapping and parsed_event.message.cef.device_event_category is string and parsed_event.message.cef.device_event_category.startswith("traffic:")) or (parsed_event.message.event is mapping and parsed_event.message.event.category is string and parsed_event.message.event.category.startswith("traffic:"))) }}'
 
   - name: older_categories
-    filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.category is not defined or parsed_event.message.event.category is string) }}"
+    filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.category is not defined or parsed_event.message.event.category is string or parsed_event.message.event.type is string) }}"
 
 stages:
   # Events that are ECS already: copy each field set whole.
@@ -262,11 +262,12 @@ stages:
           destination.user.name: "{{parsed_event.message.destination.user.name}}"
         filter: '{{ parsed_event.message.event.schema != "Authentication" }}'
 
+      # Hashes are written in small letters, as Sekoia's Windows formats write them.
       - set:
           process.command_line: "{{parsed_event.message.process.args}}"
-          process.hash.md5: "{{parsed_event.message.process.hash.md5}}"
-          process.hash.sha1: "{{parsed_event.message.process.hash.sha1}}"
-          process.hash.sha256: "{{parsed_event.message.process.hash.sha256}}"
+          process.hash.md5: "{{parsed_event.message.process.hash.md5 | lower}}"
+          process.hash.sha1: "{{parsed_event.message.process.hash.sha1 | lower}}"
+          process.hash.sha256: "{{parsed_event.message.process.hash.sha256 | lower}}"
           process.parent.command_line: "{{parsed_event.message.process.parent.args}}"
           process.parent.pid: "{{parsed_event.message.process.parent.pid}}"
           process.pid: "{{parsed_event.message.process.pid}}"
@@ -289,10 +290,10 @@ stages:
       - set:
           file.directory: "{{parsed_event.message.file.directory}}"
           file.extension: "{{parsed_event.message.file.extension}}"
-          file.hash.md5: "{{parsed_event.message.file.hash.md5}}"
-          file.hash.sha1: "{{parsed_event.message.file.hash.sha1}}"
-          file.hash.sha256: "{{parsed_event.message.file.hash.sha256}}"
-          file.hash.sha512: "{{parsed_event.message.file.hash.sha512}}"
+          file.hash.md5: "{{parsed_event.message.file.hash.md5 | lower}}"
+          file.hash.sha1: "{{parsed_event.message.file.hash.sha1 | lower}}"
+          file.hash.sha256: "{{parsed_event.message.file.hash.sha256 | lower}}"
+          file.hash.sha512: "{{parsed_event.message.file.hash.sha512 | lower}}"
           file.mime_type: "{{parsed_event.message.file.mime_type}}"
           file.name: "{{parsed_event.message.file.name}}"
           file.path: "{{parsed_event.message.file.path}}"
@@ -348,10 +349,12 @@ stages:
           event.dataset: "{{parsed_event.message.event.dataset}}"
           event.end: "{{parsed_event.message.event.end}}"
           event.hash: "{{parsed_event.message.event.hash}}"
+          event.ingested: "{{parsed_event.message.event.ingested}}"
           event.module: "{{parsed_event.message.event.module}}"
           event.provider: "{{parsed_event.message.event.provider}}"
           event.reference: "{{parsed_event.message.event.reference}}"
           event.risk_score: "{{parsed_event.message.event.risk_score}}"
+          event.sequence: "{{parsed_event.message.event.sequence}}"
           event.start: "{{parsed_event.message.event.start}}"
           event.timezone: "{{parsed_event.message.event.timezone}}"
           event.url: "{{parsed_event.message.event.url}}"
@@ -658,12 +661,14 @@ stages:
         mapping:
           parsed_event.message.event.code: event.type
 
-  # Sysmon events, when the agent collects the Sysmon log. Image is the process that acted.
+  # Sysmon events, when the agent collects the Sysmon log. Image is the process that acted. In a
+  # process access (10) or a remote thread (8), the process that acted is SourceImage. The process it
+  # opened stays in action.properties.
   windows_sysmon:
     actions:
       - set:
           process.command_line: "{{parsed_event.message.winlog.event_data.CommandLine}}"
-          process.executable: "{{parsed_event.message.winlog.event_data.Image}}"
+          process.executable: "{{parsed_event.message.winlog.event_data.Image or parsed_event.message.winlog.event_data.SourceImage}}"
           process.parent.command_line: "{{parsed_event.message.winlog.event_data.ParentCommandLine}}"
           process.parent.executable: "{{parsed_event.message.winlog.event_data.ParentImage}}"
           process.working_directory: "{{parsed_event.message.winlog.event_data.CurrentDirectory}}"
@@ -682,8 +687,14 @@ stages:
         filter: '{{ parsed_event.message.winlog.event_data.DestinationHostname is string and parsed_event.message.winlog.event_data.DestinationHostname not in ["", "-"] }}'
 
       - set:
-          process.name: "{{parsed_event.message.winlog.event_data.Image | basename}}"
-        filter: "{{ parsed_event.message.winlog.event_data.Image is string }}"
+          process.name: "{{(parsed_event.message.winlog.event_data.Image or parsed_event.message.winlog.event_data.SourceImage) | basename}}"
+        filter: "{{ parsed_event.message.winlog.event_data.Image is string or parsed_event.message.winlog.event_data.SourceImage is string }}"
+
+      # The library that a process loaded (7).
+      - set:
+          dll.path: "{{parsed_event.message.winlog.event_data.ImageLoaded}}"
+          dll.name: "{{parsed_event.message.winlog.event_data.ImageLoaded | basename}}"
+        filter: '{{ parsed_event.message.event.code == "7" and parsed_event.message.winlog.event_data.ImageLoaded is string }}'
 
       - set:
           process.parent.name: "{{parsed_event.message.winlog.event_data.ParentImage | basename}}"
@@ -696,6 +707,10 @@ stages:
       - set:
           process.pid: "{{parsed_event.message.winlog.event_data.ProcessId | int}}"
         filter: "{{ parsed_event.message.winlog.event_data.ProcessId is string and parsed_event.message.winlog.event_data.ProcessId.isdigit() }}"
+
+      - set:
+          process.pid: "{{parsed_event.message.winlog.event_data.SourceProcessId | int}}"
+        filter: "{{ parsed_event.message.winlog.event_data.ProcessId is not defined and parsed_event.message.winlog.event_data.SourceProcessId is string and parsed_event.message.winlog.event_data.SourceProcessId.isdigit() }}"
 
       - set:
           process.parent.pid: "{{parsed_event.message.winlog.event_data.ParentProcessId | int}}"
@@ -723,29 +738,73 @@ stages:
           destination.port: "{{parsed_event.message.winlog.event_data.DestinationPort | int}}"
         filter: "{{ parsed_event.message.winlog.event_data.DestinationPort is string and parsed_event.message.winlog.event_data.DestinationPort.isdigit() }}"
 
+      # The category and type of each Sysmon event. They are the values Elastic's Sysmon integration
+      # sets, with three changes for Sekoia's category rules. Sekoia has no library category, so 7 (a
+      # loaded library) is only a process change. Sekoia's file category has no access type, so 15 (a
+      # file stream created) is a creation and 18 (a pipe connected) is info.
       - translate:
         dictionary:
           "1": ["process"]
+          "2": ["file"]
           "3": ["network"]
+          "4": ["process"]
           "5": ["process"]
+          "6": ["driver"]
+          "7": ["process"]
+          "8": ["process"]
+          "9": ["process"]
+          "10": ["process"]
           "11": ["file"]
           "12": ["configuration", "registry"]
           "13": ["configuration", "registry"]
           "14": ["configuration", "registry"]
+          "15": ["file"]
+          "16": ["configuration"]
+          "17": ["file"]
+          "18": ["file"]
+          "19": ["process"]
+          "20": ["process"]
+          "21": ["process"]
           "22": ["network"]
+          "23": ["file"]
+          "25": ["process"]
+          "26": ["file"]
+          "27": ["file"]
+          "28": ["file"]
+          "29": ["file"]
         mapping:
           parsed_event.message.event.code: event.category
 
       - translate:
         dictionary:
           "1": ["start"]
+          "2": ["change"]
           "3": ["start", "connection", "protocol"]
+          "4": ["change"]
           "5": ["end"]
+          "6": ["start"]
+          "7": ["change"]
+          "8": ["change"]
+          "9": ["access"]
+          "10": ["access"]
           "11": ["creation"]
           "12": ["change"]
           "13": ["change"]
           "14": ["change"]
+          "15": ["creation"]
+          "16": ["change"]
+          "17": ["creation"]
+          "18": ["info"]
+          "19": ["info"]
+          "20": ["change"]
+          "21": ["access"]
           "22": ["connection", "protocol", "info"]
+          "23": ["deletion"]
+          "25": ["change"]
+          "26": ["deletion"]
+          "27": ["creation"]
+          "28": ["deletion"]
+          "29": ["creation"]
         mapping:
           parsed_event.message.event.code: event.type
 
@@ -802,21 +861,34 @@ stages:
   # `user.target`. ASIM names the account that logged on in `destination.user`.
   normalized_authentication:
     actions:
+      # ASIM writes "-" when there is no account name.
       - set:
           user.target.name: "{{parsed_event.message.destination.user.name}}"
-        filter: '{{ parsed_event.message.destination.user.name is string and "\\" not in parsed_event.message.destination.user.name }}'
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and parsed_event.message.destination.user.name not in ["", "-"] and "\\" not in parsed_event.message.destination.user.name }}'
 
       - set:
           user.target.domain: '{{ parsed_event.message.destination.user.name.split("\\", 1)[0] }}'
           user.target.name: '{{ parsed_event.message.destination.user.name.split("\\", 1)[1] }}'
-        filter: '{{ parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name }}'
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name }}'
+
+      # Some sources send the account's domain in a field of its own. An account name in the form
+      # DOMAIN\name already gives the domain.
+      - set:
+          user.target.domain: "{{parsed_event.message.destination.user.domain}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.domain is string and parsed_event.message.destination.user.domain not in ["", "-"] and not (parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name) }}'
 
       - set:
           user.target.email: "{{parsed_event.message.destination.user.email}}"
+        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.email is string and parsed_event.message.destination.user.email not in ["", "-"] }}'
+
+      - set:
           user.target.id: "{{parsed_event.message.destination.user.id}}"
-        filter: "{{ parsed_event.message.destination.user.name is string }}"
+        filter: '{{ parsed_event.message.destination.user is mapping and (parsed_event.message.destination.user.id is number or (parsed_event.message.destination.user.id is string and parsed_event.message.destination.user.id not in ["", "-"])) }}'
 
   # ASIM names the new process `target.process` and the process that started it `process`.
+  # DataStream turns each capital letter in these ASIM field names into a dot and a small letter. For
+  # example, TargetProcessCommandLine arrives as target.process.command.line, and
+  # TargetProcessSHA256 arrives as target.process.s.h.a256.
   normalized_process:
     actions:
       # The acting process started the new one, so it becomes the parent.
@@ -828,24 +900,46 @@ stages:
           process.parent.hash.sha256: "{{final.process.hash.sha256}}"
           process.parent.name: "{{final.process.name}}"
           process.parent.pid: "{{final.process.pid}}"
-        filter: "{{ parsed_event.message.target.process.name is string }}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and (parsed_event.message.target.process.name is string or parsed_event.message.target.process.id is defined) }}"
 
       - delete:
           - process.command_line
           - process.executable
           - process.hash
+          - process.name
+          - process.pid
           - process.title
           - process.working_directory
-        filter: "{{ parsed_event.message.target.process.name is string }}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and (parsed_event.message.target.process.name is string or parsed_event.message.target.process.id is defined) }}"
 
       - set:
           process.name: "{{parsed_event.message.target.process.name | basename}}"
-          process.pid: "{{parsed_event.message.target.process.id}}"
-        filter: "{{ parsed_event.message.target.process.name is string }}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.name is string }}"
 
       - set:
           process.executable: "{{parsed_event.message.target.process.name}}"
-        filter: '{{ parsed_event.message.target.process.name is string and ("\\" in parsed_event.message.target.process.name or "/" in parsed_event.message.target.process.name) }}'
+        filter: '{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.name is string and ("\\" in parsed_event.message.target.process.name or "/" in parsed_event.message.target.process.name) }}'
+
+      - set:
+          process.pid: "{{parsed_event.message.target.process.id}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.id is defined }}"
+
+      - set:
+          process.command_line: "{{parsed_event.message.target.process.command.line}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.command is mapping }}"
+
+      - set:
+          process.working_directory: "{{parsed_event.message.target.process.current.directory}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.current is mapping }}"
+
+      - set:
+          process.hash.md5: "{{parsed_event.message.target.process.m.d5 | lower}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.m is mapping }}"
+
+      - set:
+          process.hash.sha1: "{{parsed_event.message.target.process.s.h.a1 | lower}}"
+          process.hash.sha256: "{{parsed_event.message.target.process.s.h.a256 | lower}}"
+        filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.s is mapping and parsed_event.message.target.process.s.h is mapping }}"
 
   # DataStream's event.action holds ASIM's event type here, such as Delete. ASIM's operation, such
   # as Delete Logs, is the action that was audited.
@@ -864,7 +958,8 @@ stages:
           event.type: ["connection"]
 
   # Older routes send ASIM's event type in event.type and no event.category. These are the
-  # categories and types that the Sekoia pack sets.
+  # categories and types that the Sekoia pack sets. An event that has an ECS category list but still
+  # has ASIM's event type gets them too.
   older_categories:
     actions:
       - set:
