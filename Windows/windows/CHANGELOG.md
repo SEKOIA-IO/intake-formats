@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-11
+
+### Added
+
+- Parse new custom field `action.properties.SecuritySettings`: map from raw field `SecuritySettings` for Certificate Services security permissions change events (4882)
+
 ## [1.0.9] - 2026-11-20
 
 ### Fixed
