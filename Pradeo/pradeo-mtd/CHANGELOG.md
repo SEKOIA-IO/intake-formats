@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-14
+
+### Fixed
+
+- Fix JSON test fixtures: align `expected.message` with the input log in `device-system-status-record-root.json`
+
 ## [1.0.1] - 2026-10-21
 
 ### Added
