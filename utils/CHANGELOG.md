@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 2026-10-29
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- Compare the `message` field in format tests, instead of overwriting `expected.message` with the parsed value, so a parser that alters the raw event is caught
+
+## [1.1.0] - 2026-10-29
 
 ### Added
 
@@ -24,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent the linter and `mise run validate` from checking every format when no format changed
 - Fail the linter with `--changes` when the diff against `origin/develop` fails, instead of reporting no changes
 
-## 2026-10-13
+## [1.0.2] - 2026-10-13
 
 ### Fixed
 
@@ -33,13 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent pytest from collecting the single smart description CLI utility as a test module
 - Prevent pytest from collecting validator utility classes named `Test*` as tests
 
-## 2026-08-10
+## [1.0.1] - 2026-08-10
 
 ### Fixed
 
 - Fix smart description rendering to handle nested and non-string list values without crashing
 
-## 2026-05-21
+## [1.0.0] - 2026-05-21
 
 ### Fixed
 

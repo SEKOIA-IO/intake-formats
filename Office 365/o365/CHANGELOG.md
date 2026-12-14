@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-14
+
+### Fixed
+
+- Fix JSON test fixtures: align `user_agent.name` and `user_agent.version` with the current user agent parsing in `targetusername.json`, `targetusername_securitygroup.json` and `targetusername_sharepointgroup.json`
+
 ## [1.0.6] - 2026-11-03
 
 ### Fixed
