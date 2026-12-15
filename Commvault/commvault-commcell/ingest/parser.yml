@@ -8,12 +8,14 @@ pipeline:
       properties:
         input_field: "{{original.message}}"
         output_field: message
+        raise_errors: false
 
   # Normalise both syntaxes into one flat record whose keys are lowercased and stripped of spaces
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
   # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The pairs are split on ` = {`:
-  # the key of each pair is the last word after the last `}` of the previous chunk, which also drops an optional
-  # `AuditTrail:` / `Events:` / `Alerts:` prefix or a syslog header, and tolerates pairs with no separator.
+  # the label of each pair is the text after the last `}` of the previous chunk (multiword labels are kept, and pairs
+  # with no separator are tolerated); for the first pair, only the last word is kept, which drops an optional
+  # `AuditTrail:` / `Events:` / `Alerts:` prefix or a syslog header.
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
   - name: record
     external:
@@ -22,7 +24,7 @@ pipeline:
         input_field: >-
           {%- set appname = original.get('log', {}).get('syslog', {}).get('appname') or '' -%}
           {%- set out -%}
-          {%- if original.message.strip().startswith('{') and json_event.message is mapping -%}
+          {%- if original.message.strip().startswith('{') and json_event is defined and json_event.message is defined and json_event.message is mapping -%}
           {
           {%- for key, value in json_event.message.items() -%}
           {{ key | lower | replace(' ', '') | tojson }}:{{ ('' if value is none else value | string).strip() | tojson }}{{ '' if loop.last else ',' }}
@@ -34,8 +36,8 @@ pipeline:
           {%- set parts = raw.split(' = {') -%}
           {
           {%- for part in parts[1:] -%}
-          {%- set key = (parts[loop.index0].rsplit('}', 1)[-1].split() or [''])[-1] -%}
-          {{ key | lower | tojson }}:{{ part.rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
+          {%- set label = parts[loop.index0].rsplit('}', 1)[-1] if loop.index0 > 0 else (parts[0].split() or [''])[-1] -%}
+          {{ label | lower | replace(' ', '') | tojson }}:{{ part.rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
           {%- endfor -%}
           }
           {%- endif -%}
@@ -392,8 +394,14 @@ stages:
       - set:
           event.category: ["authentication"]
           event.type: ["start"]
+        filter: >-
+          {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
+          {{ true if 'login' in text else false }}
+      - set:
           event.outcome: "failure"
-        filter: "{{'login' in (record.message.alertname or '') | lower or 'failed login' in (record.message.alertdescription or record.message.description or '') | lower}}"
+        filter: >-
+          {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
+          {{ true if 'login' in text and 'fail' in text else false }}
       - set:
           event.category: ["intrusion_detection"]
           event.type: ["indicator"]
@@ -405,4 +413,4 @@ stages:
           event.type: ["info"]
         filter: >-
           {%- set name = (record.message.alertname or '') | lower -%}
-          {{ true if not ('login' in name or 'failed login' in (record.message.alertdescription or record.message.description or '') | lower or 'AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
+          {{ true if not ('login' in name or 'login' in (record.message.alertdescription or record.message.description or '') | lower or 'AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
