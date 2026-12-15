@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-07
+
+### Added
+
+- Add a dedicated stage to parse the entities forwarded by the connector
+- Parse new ECS fields:
+  - DNS related fields from DnsResolution entities:
+    - `dns.question.name`
+  - User related fields from Account entities:
+    - `user.domain`
+    - `user.full_name`
+    - `user.id`
+    - `user.name`
+- Parse new custom fields:
+  - DNS related fields from DnsResolution entities:
+    - `microsoft.sentinel.dns.question.name`
+
+### Changed
+
+- Extend parsing of existing ECS fields to incidents collected by the connector:
+  - Cloud related fields from CloudApplication and Host entities:
+    - `cloud.instance.id`
+    - `cloud.instance.name`
+    - `cloud.service.name`
+  - File related fields from File and FileHash entities:
+    - `file.directory`
+    - `file.hash.md5`
+    - `file.hash.sha1`
+    - `file.hash.sha256`
+    - `file.name`
+  - Host related fields from Host entities:
+    - `host.domain`
+    - `host.name`
+    - `host.os.type`
+    - `host.os.version`
+  - Process related fields from Process entities:
+    - `process.command_line`
+    - `process.pid`
+    - `process.start`
+  - Rule related fields from incident metadata:
+    - `rule.id`
+  - Source related fields from Ip entities:
+    - `source.address`
+    - `source.as.number`
+    - `source.geo.city_name`
+    - `source.geo.country_iso_code`
+    - `source.geo.country_name`
+    - `source.geo.region_name`
+    - `source.ip`
+  - Threat related fields from incident metadata and Malware entities:
+    - `threat.software.name`
+    - `threat.software.type`
+    - `threat.tactic.name`
+  - URL related fields from Url entities:
+    - `url.original`
+- Extend parsing of existing custom fields to incidents collected by the connector:
+  - Cloud application related fields from CloudApplication entities:
+    - `microsoft.sentinel.cloud_application.instance.name`
+  - Azure resource related fields from AzureResource entities:
+    - `microsoft.sentinel.resource.id`
+    - `microsoft.sentinel.resource.subscription_id`
+  - URL related fields from Url entities:
+    - `microsoft.sentinel.url.original`
+
 ## [1.0.0] - 2026-10-06
 
 ### Added
