@@ -42,14 +42,14 @@ pipeline:
           ACTION: "(SSL Handshake)|Connection|Rule"
           ACTION_OUTCOME: "failed|error"
           PROTOCOL: "TCP|UDP"
-          ARROW: '%{HEADER}:\s(\d*:\d*: )(%{ACTION:action_name} %{ACTION_OUTCOME:action_outcome} (for)? %{PROTOCOL:network_transport} )?%{IPORHOST:source_ip}:%{POSINT:source_port} -> %{IPORHOST:destination_ip}:%{POSINT:destination_port}(: %{ACTION:action_name} %{ACTION_OUTCOME:action_outcome}: %{DATA:msg})?'
+          ARROW: '%{HEADER}:\s(\d*:\d*: )(%{ACTION:action_name} %{ACTION_OUTCOME:action_outcome} (for)? %{PROTOCOL:network_transport} )?%{IPORHOST:source_ip}(?:%\d+)?:%{POSINT:source_port} -> %{IPORHOST:destination_ip}(?:%\d+)?:%{POSINT:destination_port}(: %{ACTION:action_name} %{ACTION_OUTCOME:action_outcome}: %{DATA:msg})?'
 
           # vpn messages
           VPN_PROTOCOL: "tcp|udp"
           VPN_LOG: '%{DATA}\:\s*%{WORD}\:\s*%{WORD}\:\s*%{WORD:action_name} ACL\:\s*(%{DATA:rule_name}\:%{NUMBER})\s*packet\:\s*%{VPN_PROTOCOL:network_transport}\s*%{IPORHOST:source_ip}:%{POSINT:source_port} -> %{IPORHOST:destination_ip}:%{POSINT:destination_port}'
 
           # apm events
-          APM_EVENT: '%{APM_HEADER}?%{DATA:rule_name}\:\s*%{WORD}\:\s*%{WORD}\:\s*%{APM_PAYLOAD}'
+          APM_EVENT: '%{APM_HEADER}?(?P<rule_name>/[^:\s]+)\:\s*%{WORD}\:\s*%{WORD}\:\s*%{APM_PAYLOAD}'
           APM_HEADER: "%{APM_HEADER_1}|%{APM_HEADER_2}"
           APM_HEADER_1: '(%{DATA:date} %{TIME:time} %{IPORHOST:source_domain} )?%{DATA:action_type} %{DATA}\[\d*\]:\s*(\d*:\d*: )'
           APM_HEADER_2: '%{WORD:action_type}\[\d*\]:\s*(\d*:\d*: )'
@@ -75,7 +75,7 @@ pipeline:
           PERL_REQUEST: ', request\: \<%{DATA:http_method} %{DATA:path_name} %{GREEDYDATA}'
 
           # kv headers
-          KV_HEADERS: 'Rule %{DATA:rule_name} %{DATA}\:\s*%{GREEDYDATA:kvs}'
+          KV_HEADERS: '(%{HEADER}:\s?)?Rule %{NOTSPACE:rule_name} %{DATA}\:\s*%{GREEDYDATA:kvs}'
 
     filter: '{{"CEF:0|" not in original.message}}'
 
@@ -370,6 +370,21 @@ stages:
 
           http.request.referrer: "{{parse_kv_event.message.referer}}"
           http.request.method: '{{parse_kv_event.message.request.strip(''"'').split('' '')[0]}}'
+          event.action: "{{parse_kv_event.message.event}}"
+
+      - set:
+          url.original: '{{parse_kv_event.message.request.strip(''"'').split('' '')[1]}}'
+          url.path: >
+            {%- if parse_kv_event.message.request.strip('"').split(' ')[1].startswith('http') -%}
+              /{{ (parse_kv_event.message.request.strip('"').split(' ')[1].split('/', 3) + [''])[3].split('?')[0] }}
+            {%- else -%}
+              {{ parse_kv_event.message.request.strip('"').split(' ')[1].split('?')[0] }}
+            {%- endif -%}
+        filter: '{{parse_kv_event.message.request != None and parse_kv_event.message.request.strip(''"'').split('' '') | length > 1}}'
+
+      - set:
+          user_agent.original: '{{parse_kv_event.message.user_agent.strip(''"'')}}'
+        filter: "{{parse_kv_event.message.user_agent != None}}"
 
       - set:
           destination.ip: "{{parse_kv_event.message.lb_server.split(':')[0]}}"
