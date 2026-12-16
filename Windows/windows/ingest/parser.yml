@@ -215,7 +215,7 @@ pipeline:
           MESSAGE_OPERATION_TYPE: "%{DATA}Operation:#NEWLINE#\tType:\t%{DATA:OperationType}#NEWLINE#\t%{GREEDYDATA}"
 
   - name: patch_4103
-    filter: "{{json.event.ContextInfo != null}}"
+    filter: "{{json.event.ContextInfo is string}}"
     external:
       name: grok.match
       description: #NEWLINE# is used because grok does not match multi-line fields and the KV stage does not support this field format.
@@ -418,6 +418,7 @@ stages:
 
       - set:
           file.pe.imphash: "{{parsed_hashes_kv.result.IMPHASH or parsed_hashes_kv_2.result.IMPHASH}}"
+          file.hash.sha1: "{{parsed_hashes_kv.result.SHA1 or parsed_hashes_kv_2.result.SHA1}}"
           file.hash.md5: "{{parsed_hashes_kv.result.MD5 or parsed_hashes_kv_2.result.MD5}}"
           file.hash.sha256: "{{parsed_hashes_kv.result.SHA256 or parsed_hashes_kv_2.result.SHA256}}"
         filter: "{{(event_id.event.value | int) in (6,15,23,24,26,28) }}"
@@ -430,6 +431,7 @@ stages:
       - set:
           file.path: "{{json.event.Path}}"
           file.name: '{{json.event.Path.split("\\")[-1]}}'
+          file.directory: '{{json.event.Path.split("\\")[:-1] | join("\\")}}'
         filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-PowerShell' and (event_id.event.value | int) == 4104 and json.event.Path is string and json.event.Path.strip() != ''}}"
 
       # 5058: key file operation
@@ -594,6 +596,7 @@ stages:
       - set:
           file.path: '{{json.event.Path[6:].split(";")[0]}}'
           file.name: '{{json.event.Path[6:].split(";")[0].split("\\")[-1]}}'
+          file.directory: '{{json.event.Path[6:].split(";")[0].split("\\")[:-1] | join("\\")}}'
         filter: '{{(event_id.event.value | int) in [1116, 1117] and json.event.Path is string and json.event.Path.startswith("file:_")}}'
 
       - set:
@@ -603,6 +606,7 @@ stages:
       - set:
           file.path: '{{json.event.get("Threat resource path")}}'
           file.name: '{{json.event.get("Threat resource path").split("\\")[-1]}}'
+          file.directory: '{{json.event.get("Threat resource path").split("\\")[:-1] | join("\\")}}'
         filter: '{{(event_id.event.value | int) == 1120 and json.event.get("Threat resource path") not in [null, "", "-"]}}'
 
       # 1120: the hashes describe the scanned file, not a process
@@ -999,14 +1003,14 @@ stages:
               {%- endif -%}
             {%- endfor -%}
             {{ result }}
-        filter: "{{(json.event.UserAccountControlResolved or '').strip() in ['', '-'] and ((json.event.UserAccountControl or '').strip() in ['', '-'] or '%%' in (json.event.UserAccountControl or '').strip()) and ('User Account Control:' in (json.event.Message or '') and 'User Parameters:' in (json.event.Message or ''))}}"
+        filter: "{{json.event.Message is string and (json.event.UserAccountControlResolved or '').strip() in ['', '-'] and ((json.event.UserAccountControl or '').strip() in ['', '-'] or '%%' in (json.event.UserAccountControl or '').strip()) and ('User Account Control:' in (json.event.Message or '') and 'User Parameters:' in (json.event.Message or ''))}}"
 
       - set:
           action.properties.Keywords: "{{ '%d' | format(final.action.properties.Keywords | int) }}"
         filter: "{{final.action.properties.Keywords != null and final.action.properties.Keywords.startswith('0x') != true}}"
 
       - set:
-          action.properties.TaskContent: "{{json.event.TaskContent}}"
+          action.properties.TaskContent: "{{json.event.TaskContent or json.event.TaskContentNew}}"
           action.properties.TaskContentNew_Args: "{{parsed_task_content_xml.result.Task.Actions.Exec.Arguments}}"
           action.properties.TaskContentNew_Command: "{{parsed_task_content_xml.result.Task.Actions.Exec.Command}}"
         filter: "{{json.event.TaskContent != null or json.event.TaskContentNew != null}}"
@@ -1014,8 +1018,10 @@ stages:
       # patch 4103
       - set:
           action.properties.HostApplication: "{{ patch_4103.event.HostApplication.replace('#NEWLINE#','\\r\\n').replace('#NEWLINE2#', '\\n')}}"
+        filter: "{{json.event.ContextInfo is string and patch_4103 is defined and patch_4103.event.HostApplication is string}}"
+      - set:
           action.properties.HostName: "{{ patch_4103.event.HostName.replace('#NEWLINE#','\\r\\n').replace('#NEWLINE2#', '\\n') }}"
-        filter: "{{json.event.ContextInfo != null}}"
+        filter: "{{json.event.ContextInfo is string and patch_4103 is defined and patch_4103.event.HostName is string}}"
 
       # sysmon_15
       - set:
@@ -1125,6 +1131,11 @@ stages:
           registry.value: "{{json.event.ObjectValueName}}"
         filter: "{{(event_id.event.value | int) == 4657 and json.event.ObjectValueName not in [null, '-', '']}}"
 
+      # 4657: registry.path is the full path, including the value name
+      - set:
+          registry.path: '{{final.registry.path}}\{{json.event.ObjectValueName}}'
+        filter: "{{(event_id.event.value | int) == 4657 and json.event.ObjectValueName is string and json.event.ObjectValueName not in ['-', ''] and final.registry.path != null}}"
+
       - set:
           registry.data.type: "STRING"
           registry.data.strings: ["{{json.event.Details | string}}"]
@@ -1170,8 +1181,8 @@ stages:
           process.hash.sha1: "{{parsed_hashes_kv.result.SHA1 or parsed_hashes_kv_2.result.SHA1}}"
           process.hash.md5: "{{parsed_hashes_kv.result.MD5 or parsed_hashes_kv_2.result.MD5}}"
           process.hash.sha256: "{{parsed_hashes_kv.result.SHA256 or parsed_hashes_kv_2.result.SHA256}}"
-        # 6: driver hashes (file.*); 7: DLL hashes (dll.*); 1120: Defender scanned file hashes (file.*)
-        filter: "{{(event_id.event.value | int) not in (6, 7, 15, 23, 24, 26, 1120) }}"
+        # 6: driver hashes (file.*); 7: DLL hashes (dll.*); 15/23/24/26/28: file hashes (file.*); 1120: Defender scanned file hashes (file.*)
+        filter: "{{(event_id.event.value | int) not in (6, 7, 15, 23, 24, 26, 28, 1120) }}"
 
   process_ids:
     description: "process.* describes the process the event is about: event-data PIDs override the NXLog header ProcessID"
@@ -1227,19 +1238,19 @@ stages:
 
       - set:
           process.pid: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(base=16)}}"
-        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
           process.pid: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip()}}"
-        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit()}}"
+        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() and (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int) != 0}}"
 
       - set:
           process.parent.pid: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip() | int(base=16)}}"
-        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
           process.parent.pid: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip()}}"
-        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().isdigit()}}"
+        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().isdigit() and (((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip() | int) != 0}}"
 
       - set:
           process.parent.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(base=16)}}"
@@ -1254,8 +1265,8 @@ stages:
         filter: "{{parsed_message_kv.result.get('Creator Process ID') != None}}"
 
       - set:
-          process.pid: "{{((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip()}}"
-        filter: "{{parsed_message_kv is defined and ((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip().isdigit()}}"
+          process.pid: "{{((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip()}}"
+        filter: "{{((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip().isdigit() and (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip() | int) != 0}}"
 
       - set:
           process.pid: "{{((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip()}}"
@@ -1276,7 +1287,7 @@ stages:
           {%- set _ = kv_pid.append(pid) -%}
           {%- endif -%}
           {%- endfor -%}
-          {{ ((event_id.event.value | int) != 4688 and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() or ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() or ((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')) or ((((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() or ((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() or ((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (json.event.ProcessId == null and kv_pid | length > 0) or ((json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit()) or (parsed_message_kv is defined and ((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip().isdigit()) or ((event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()) }}
+          {{ ((event_id.event.value | int) != 4688 and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() or ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() or ((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() or ((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() or ((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (json.event.ProcessId == null and kv_pid | length > 0) or ((json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit()) or (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip().isdigit() and (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip() | int) != 0) or ((event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()) }}
 
       # Sysmon 10 (process access): the thread of the source process
       - set:
