@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-16
+
+### Changed
+
+- Extend parsing of existing ECS fields for `SmartConsole` audit logs:
+  - `event.action`: map from the CEF `operation` field (e.g., `Modify Rule`)
+  - `user.name`: map from the CEF `administrator` field
+- Add custom fields for `SmartConsole` audit logs:
+  - `checkpoint.audit.fields_changes`: map from the CEF `fieldschanges` field
+  - `checkpoint.audit.layer_name`: extract the quoted `Layer Name` value from the CEF `fieldschanges` field, when present
+  - `checkpoint.audit.logic_changes`: map from the CEF `logic_changes` field
+  - `checkpoint.audit.object_name`: map from the CEF `objectname` field
+  - `checkpoint.audit.object_type`: map from the CEF `objecttype` field
+
 ## [1.0.5] - 2026-11-23
 
 ### Changed
