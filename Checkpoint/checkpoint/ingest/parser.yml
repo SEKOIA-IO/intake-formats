@@ -48,6 +48,8 @@ pipeline:
   - name: set_application_control_fields
   # Parse malware fields from fixed label names (e.g., Protection Type, Malware Family) while tolerating slot reordering (e.g., cs1Label, cs3Label, cs5Label)
   - name: set_malware_signal_fields_by_label_name
+  # SmartConsole audit logs (e.g., rule changes made by administrators)
+  - name: set_smartconsole_audit_fields
   - name: set_ip
   - name: finalizer
 
@@ -101,6 +103,21 @@ stages:
           event.risk_score: "{{checkpoint.message.get('Confidence')}}"
           threat.software.name: "{{checkpoint.message.get('Malware Family')}}"
         filter: "{{checkpoint.message.DeviceProduct in ['New Anti Virus', 'SmartDefense']}}"
+
+  set_smartconsole_audit_fields:
+    actions:
+      - set:
+          event.action: "{{checkpoint.message.operation}}"
+          user.name: "{{checkpoint.message.administrator}}"
+          checkpoint.audit.object_name: "{{checkpoint.message.objectname}}"
+          checkpoint.audit.object_type: "{{checkpoint.message.objecttype}}"
+          checkpoint.audit.fields_changes: "{{checkpoint.message.fieldschanges}}"
+          checkpoint.audit.logic_changes: "{{checkpoint.message.logic_changes}}"
+
+      # Extract the quoted layer name from the changes summary (e.g., "Layer Name: 'Example Layer' Policy Names: ...")
+      - set:
+          checkpoint.audit.layer_name: '{{checkpoint.message.fieldschanges.split("Layer Name: ''")[1].split("''")[0]}}'
+        filter: '{{checkpoint.message.fieldschanges != null and "Layer Name: ''" in checkpoint.message.fieldschanges}}'
 
   set_ip:
     # dedicated stage to filter IPs value before setting fields
