@@ -50,6 +50,7 @@ pipeline:
   - name: set_malware_signal_fields_by_label_name
   # SmartConsole audit logs (e.g., rule changes made by administrators)
   - name: set_smartconsole_audit_fields
+    filter: "{{checkpoint.message.product == 'SmartConsole' or checkpoint.message.DeviceProduct == 'SmartConsole'}}"
   - name: set_ip
   - name: finalizer
 
@@ -114,9 +115,14 @@ stages:
           checkpoint.audit.fields_changes: "{{checkpoint.message.fieldschanges}}"
           checkpoint.audit.logic_changes: "{{checkpoint.message.logic_changes}}"
 
-      # Extract the quoted layer name from the changes summary (e.g., "Layer Name: 'Example Layer' Policy Names: ...")
+      # Extract the quoted layer name from the changes summary (e.g., "Layer Name: 'Example Layer' Policy Names: ...").
+      # The closing quote is the one before the next "Policy Names:" label when present,
+      # otherwise the first quote followed by a space or the end of the string, so apostrophes inside the name are kept.
       - set:
-          checkpoint.audit.layer_name: '{{checkpoint.message.fieldschanges.split("Layer Name: ''")[1].split("''")[0]}}'
+          checkpoint.audit.layer_name:
+            '{{checkpoint.message.fieldschanges.split("Layer Name: ''", 1)[1].split("'' Policy Names:")[0]
+            if "'' Policy Names:" in checkpoint.message.fieldschanges.split("Layer Name: ''", 1)[1]
+            else (checkpoint.message.fieldschanges.split("Layer Name: ''", 1)[1] + " ").split("'' ")[0]}}'
         filter: '{{checkpoint.message.fieldschanges != null and "Layer Name: ''" in checkpoint.message.fieldschanges}}'
 
   set_ip:
