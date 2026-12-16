@@ -147,7 +147,7 @@ stages:
           email.local_id: "{{json_event.message.properties.NetworkMessageId or parse_raw_event_data.data.get('Entities', [])[0].get('NetworkMessageId')}}"
           email.message_id: "{{(json_event.message.properties.InternetMessageId or parse_raw_event_data.data.get('Entities', [])[0].get('InternetMessageId')).strip('>').strip('<')}}"
           email.subject: "{{json_event.message.properties.EmailSubject or json_event.message.properties.Subject or parse_raw_event_data.data.get('Entities', [])[0].get('Subject')}}"
-          event.action: "{{json_event.message.properties.Action or json_event.message.properties.DeliveryAction}}"
+          event.action: "{{json_event.message.properties.Action or json_event.message.properties.DeliveryAction or json_event.message.properties.ActionType}}"
           event.reason: "{{json_event.message.properties.FailureReason}}"
           event.risk_score: "{{parse_raw_event_data.data.get('ConfidenceScore')}}"
           event.type: ["info"]
@@ -170,7 +170,6 @@ stages:
           registry.value: "{{json_event.message.properties.RegistryValueName}}"
           service.name: "{{json_event.message.properties.ServiceSource}}"
           service.type: "{{json_event.message.properties.DetectionSource}}"
-          source.geo.city_name: "{{json_event.message.properties.City}}"
           source.port: "{{json_event.message.properties.LocalPort or json_event.message.properties.RequestSourcePort}}"
           url.domain: "{{json_event.message.properties.UrlDomain}}"
           url.original: "{{json_event.message.properties.FileOriginUrl or json_event.message.properties.Url}}"
@@ -204,6 +203,10 @@ stages:
             {{ d.get('FileType') }}
         filter: '{{json_event.message.properties.get("FileType") == None and json_event.message.properties.get("AdditionalFields") != None}}'
 
+      # IdentityInfo `City` is the user's office city, not the geolocation of an IP address
+      - set:
+          source.geo.city_name: "{{json_event.message.properties.City}}"
+        filter: '{{json_event.message.get("category") != "AdvancedHunting-IdentityInfo" and json_event.message.properties.get("City") not in [None, ""]}}'
       - set:
           source.ip: "{{json_event.message.properties.LocalIP}}"
         filter: '{{json_event.message.properties.get("LocalIP")  | is_ipaddress}}'
@@ -301,7 +304,9 @@ stages:
   set_custom_fields:
     actions:
       - set:
+          action.properties.AccountObjectId: "{{json_event.message.properties.AccountObjectId}}"
           action.properties.AccountSid: "{{json_event.message.properties.AccountSid}}"
+          action.properties.AccountType: "{{json_event.message.properties.AccountType}}"
           action.properties.AccountUPN: "{{json_event.message.properties.AccountUpn}}"
           action.properties.Application: "{{json_event.message.properties.Application}}"
           action.properties.ApplicationId: "{{json_event.message.properties.ApplicationId}}"
@@ -331,6 +336,7 @@ stages:
           action.properties.TargetAccountDisplayName: "{{json_event.message.properties.TargetAccountDisplayName}}"
           action.properties.TargetAccountUpn: "{{json_event.message.properties.TargetAccountUpn}}"
           action.properties.TargetDeviceName: "{{json_event.message.properties.TargetDeviceName}}"
+          action.properties.TeamsMessageId: "{{json_event.message.properties.TeamsMessageId}}"
           action.properties.WasRemediated: "{{parse_additional_fields.fields.WasRemediated}}"
           microsoft.defender.activity.objects: "{{json_event.message.properties.ActivityObjects}}"
           microsoft.defender.activity.type: "{{json_event.message.properties.ActivityType}}"
@@ -344,6 +350,14 @@ stages:
           microsoft.defender.threat.names: "{{json_event.message.properties.ThreatNames}}"
           microsoft.defender.threat.types: "{{json_event.message.properties.ThreatTypes}}"
           microsoft.defender.url_location: "{{json_event.message.properties.UrlLocation}}"
+          microsoft.defender.process.remote_session.device_name: "{{json_event.message.properties.ProcessRemoteSessionDeviceName}}"
+
+      - set:
+          microsoft.defender.process.remote_session.ip: "{{json_event.message.properties.ProcessRemoteSessionIP}}"
+        filter: '{{json_event.message.properties.get("ProcessRemoteSessionIP") | is_ipaddress}}'
+      - set:
+          microsoft.defender.process.is_remote_session: "{{json_event.message.properties.IsProcessRemoteSession}}"
+        filter: '{{json_event.message.properties.get("IsProcessRemoteSession") != None}}'
 
       - set:
           microsoft.defender.campaign.family: "{{parse_raw_event_data.data.get('Entities')[0].get('CampaignFamily')}}"
@@ -588,6 +602,13 @@ stages:
           threat.technique.name: "{{parse_attack_techniques.techniques}}"
         filter: '{{parse_attack_techniques.get("techniques") != None}}'
 
+      - set:
+          microsoft.defender.threat.categories: "{{json_event.message.properties.Categories | from_json}}"
+        filter: '{{json_event.message.properties.get("Categories") is string and json_event.message.properties.get("Categories") not in ["", "[]", "null"]}}'
+      - set:
+          microsoft.defender.threat.categories: "{{json_event.message.properties.Categories}}"
+        filter: '{{json_event.message.properties.get("Categories") is iterable and json_event.message.properties.get("Categories") is not string and json_event.message.properties.get("Categories") | length > 0}}'
+
   set_alert_info_fields:
     actions:
       - set:
@@ -601,6 +622,10 @@ stages:
 
   set_cloud_app_events_fields:
     actions:
+      - set:
+          user.id: "{{json_event.message.properties.AccountObjectId}}"
+        filter: '{{json_event.message.properties.get("AccountSid") in [None, ""] and json_event.message.properties.get("RequestAccountSid") in [None, ""] and json_event.message.properties.get("AccountObjectId") not in [None, ""]}}'
+
       - set:
           event.category: ["network"]
 
@@ -632,7 +657,13 @@ stages:
 
           microsoft.defender.threat.severity: "{{parse_raw_event_data.data.Severity}}"
 
+          event.provider: "{{json_event.message.properties.AuditSource}}"
+
           email.to.address: "{{parse_raw_event_data.data.get('Entities', []) | selectattr('Recipient', 'defined') | map(attribute='Recipient') |list}}"
+
+      - set:
+          source.geo.country_iso_code: "{{json_event.message.properties.CountryCode}}"
+        filter: '{{json_event.message.properties.get("IPAddress") | is_ipaddress and json_event.message.properties.get("CountryCode") not in [None, ""]}}'
 
       - set:
           email.attachments: >
@@ -865,6 +896,7 @@ stages:
           event.category: ["host"]
           host.mac: '["{{json_event.message.properties.MacAddress}}"]'
           microsoft.defender.observer.interface.name: "{{json_event.message.properties.NetworkAdapterName}}"
+          microsoft.defender.observer.interface.vendor: "{{json_event.message.properties.NetworkAdapterVendor}}"
           microsoft.defender.observer.interface.type: "{{json_event.message.properties.NetworkAdapterType}}"
           microsoft.defender.observer.interface.status: "{{json_event.message.properties.NetworkAdapterStatus}}"
           microsoft.defender.observer.interface.dhcp.ipv4: "{{json_event.message.properties.IPv4Dhcp}}"
@@ -892,6 +924,9 @@ stages:
       - set:
           event.dataset: "email_attachment_info"
           event.category: ["email"]
+      - set:
+          file.extension: "{{json_event.message.properties.FileExtension.lstrip('.')}}"
+        filter: '{{(json_event.message.properties.get("FileExtension") or "").lstrip(".") != ""}}'
   set_email_events_fields:
     actions:
       - set:
@@ -914,6 +949,7 @@ stages:
           action.properties.UserLevelAction: "{{json_event.message.properties.UserLevelAction}}"
           action.properties.UserLevelPolicy: "{{json_event.message.properties.UserLevelPolicy}}"
           action.properties.AuthenticationDetails: "{{json_event.message.properties.AuthenticationDetails}}"
+          email.sender.address: "{{json_event.message.properties.SenderMailFromAddress}}"
 
       - set:
           microsoft.defender.email_auth.DKIM: "{{parse_auth_details.data.DKIM}}"
@@ -966,6 +1002,9 @@ stages:
             {%- else -%}
               failure
             {%- endif -%}
+      - set:
+          source.port: "{{json_event.message.properties.Port}}"
+        filter: '{{json_event.message.properties.get("Port") not in [None, "", 0, "0"]}}'
   set_identity_query_events_fields:
     actions:
       - set:
@@ -974,6 +1013,9 @@ stages:
           action.properties.QueryType: "{{json_event.message.properties.QueryType}}"
           action.properties.QueryTarget: "{{json_event.message.properties.QueryTarget}}"
           action.properties.Query: "{{json_event.message.properties.Query}}"
+      - set:
+          source.port: "{{json_event.message.properties.Port}}"
+        filter: '{{json_event.message.properties.get("Port") not in [None, "", 0, "0"]}}'
   set_url_click_events:
     actions:
       - set:
@@ -982,14 +1024,41 @@ stages:
           event.type: ["info"]
 
       - set:
+          microsoft.defender.url_click.is_clicked_through: "{{json_event.message.properties.IsClickedThrough}}"
+        filter: '{{json_event.message.properties.get("IsClickedThrough") != None}}'
+
+      - set:
           microsoft.defender.url_chain: "{{json_event.message.properties.UrlChain | from_json}}"
         filter: '{{json_event.message.properties.get("UrlChain") not in [None, ""]}}'
   set_identity_info_fields:
     actions:
       - set:
+          user.id: "{{json_event.message.properties.AccountObjectId}}"
+        filter: '{{json_event.message.properties.get("AccountSid") in [None, ""] and json_event.message.properties.get("RequestAccountSid") in [None, ""] and json_event.message.properties.get("AccountObjectId") not in [None, ""]}}'
+
+      - set:
           event.dataset: "identity_info"
           event.category: ["iam"]
           event.type: ["user"]
+          user.email: "{{json_event.message.properties.EmailAddress}}"
+          microsoft.defender.identity.city: "{{json_event.message.properties.City}}"
+          microsoft.defender.identity.country: "{{json_event.message.properties.Country}}"
+          microsoft.defender.identity.department: "{{json_event.message.properties.Department}}"
+          microsoft.defender.identity.on_prem_sid: "{{json_event.message.properties.OnPremSid}}"
+          microsoft.defender.identity.risk_level_details: "{{json_event.message.properties.RiskLevelDetails}}"
+
+      - set:
+          user.risk.static_level: "{{json_event.message.properties.RiskLevel}}"
+        filter: '{{json_event.message.properties.get("RiskLevel") not in [None, ""]}}'
+      - set:
+          user.risk.static_score: "{{json_event.message.properties.RiskScore}}"
+        filter: '{{json_event.message.properties.get("RiskScore") != None}}'
+      - set:
+          microsoft.defender.identity.criticality_level: "{{json_event.message.properties.CriticalityLevel}}"
+        filter: '{{json_event.message.properties.get("CriticalityLevel") != None}}'
+      - set:
+          microsoft.defender.identity.is_account_enabled: "{{json_event.message.properties.IsAccountEnabled}}"
+        filter: '{{json_event.message.properties.get("IsAccountEnabled") != None}}'
 
   set_message_events_fields:
     actions:
@@ -1009,17 +1078,20 @@ stages:
           action.properties.SenderEmailAddress: "{{json_event.message.properties.SenderEmailAddress}}"
           action.properties.SenderObjectId: "{{json_event.message.properties.SenderObjectId}}"
           action.properties.SenderType: "{{json_event.message.properties.SenderType}}"
-          action.properties.TeamsMessageId: "{{json_event.message.properties.TeamsMessageId}}"
           action.properties.ThreadId: "{{json_event.message.properties.ThreadId}}"
+
+      # The raw key is `ThreadSubType`; `ThreadSubtype` is kept for backward compatibility
+      - set:
           action.properties.ThreadSubtype: "{{json_event.message.properties.ThreadSubtype}}"
+        filter: '{{json_event.message.properties.get("ThreadSubtype") not in [None, "", "None"]}}'
+      - set:
+          action.properties.ThreadSubtype: "{{json_event.message.properties.ThreadSubType}}"
+        filter: '{{json_event.message.properties.get("ThreadSubType") not in [None, "", "None"]}}'
 
   set_message_url_info_fields:
     actions:
       - set:
           event.dataset: "message_url_info"
-
-      - set:
-          action.properties.TeamsMessageId: "{{json_event.message.properties.TeamsMessageId}}"
 
   set_message_post_delivery_events_fields:
     actions:
@@ -1045,6 +1117,14 @@ stages:
       - set:
           cloud.account.id: "{{json_event.message.properties.Account}}"
           user_agent.original: "{{json_event.message.properties.UserAgent}}"
+          event.provider: "{{json_event.message.properties.AuditSource}}"
+
+      - set:
+          event.action: "{{json_event.message.properties.OperationName}}"
+        filter: '{{json_event.message.properties.get("OperationName") not in [None, ""]}}'
+      - set:
+          source.geo.country_iso_code: "{{json_event.message.properties.CountryCode}}"
+        filter: '{{json_event.message.properties.get("IPAddress") | is_ipaddress and json_event.message.properties.get("CountryCode") not in [None, ""]}}'
 
       - set:
           action.properties.ActionType: "{{json_event.message.properties.ActionType}}"
@@ -1068,6 +1148,11 @@ stages:
           process.parent.name: "{{json_event.message.properties.ParentProcessName}}"
           process.parent.pid: "{{json_event.message.properties.ParentProcessId}}"
           process.working_directory: "{{json_event.message.properties.ProcessCurrentWorkingDirectory}}"
+          process.start: "{{json_event.message.properties.ProcessCreationTime}}"
+
+      - set:
+          process.executable: "{{json_event.message.properties.FolderPath}}"
+        filter: '{{json_event.message.properties.get("FolderPath") not in [None, ""]}}'
 
       - set:
           action.properties.ActionType: "{{json_event.message.properties.ActionType}}"
@@ -1085,6 +1170,10 @@ stages:
   set_cloud_storage_aggregate_events_fields:
     actions:
       - set:
+          user.id: "{{json_event.message.properties.AccountObjectId}}"
+        filter: '{{json_event.message.properties.get("AccountSid") in [None, ""] and json_event.message.properties.get("RequestAccountSid") in [None, ""] and json_event.message.properties.get("AccountObjectId") not in [None, ""]}}'
+
+      - set:
           event.dataset: "cloud_storage_aggregate_events"
           event.category: ["network"]
           event.type: ["info"]
@@ -1097,10 +1186,12 @@ stages:
           client.geo.city_name: "{{json_event.message.properties.CityName}}"
 
       - set:
+          event.start: "{{json_event.message.properties.DataAggregationStartTime}}"
+          event.end: "{{json_event.message.properties.DataAggregationEndTime}}"
+
+      - set:
           action.properties.AccountApplicationId: "{{json_event.message.properties.AccountApplicationId}}"
-          action.properties.AccountObjectId: "{{json_event.message.properties.AccountObjectId}}"
           action.properties.AccountTenantId: "{{json_event.message.properties.AccountTenantId}}"
-          action.properties.AccountType: "{{json_event.message.properties.AccountType}}"
           action.properties.AccountUPN: "{{json_event.message.properties.AccountUpn}}"
           action.properties.AuthenticationType: "{{json_event.message.properties.AuthenticationType}}"
           action.properties.AzureResourceId: "{{json_event.message.properties.AzureResourceId}}"

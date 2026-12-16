@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-12-04
+
+### Added
+
+- Parse new ECS fields by cross-checking [Microsoft Defender XDR official documentation](https://learn.microsoft.com/en-us/defender-xdr/) with [ECS official documentation](https://www.elastic.co/docs/reference/ecs):
+  - `event.end`: map from raw field `DataAggregationEndTime` for `CloudStorageAggregatedEvents` events
+  - `event.provider`: map from raw field `AuditSource` for `CloudAppEvents` and `CloudAuditEvents` events
+  - `event.start`: map from raw field `DataAggregationStartTime` for `CloudStorageAggregatedEvents` events
+  - `file.extension`: map from raw field `FileExtension` for `EmailAttachmentInfo` events, without the leading dot
+  - `source.geo.country_iso_code`: map from raw field `CountryCode` for `CloudAppEvents` and `CloudAuditEvents` events when raw field `IPAddress` is a valid IP address
+  - `user.email`: map from raw field `EmailAddress` for `IdentityInfo` events
+  - `user.risk.static_level`: map from raw field `RiskLevel` for `IdentityInfo` events when provided
+  - `user.risk.static_score`: map from raw field `RiskScore` for `IdentityInfo` events when provided
+- Parse new custom fields from [Microsoft Defender XDR official documentation](https://learn.microsoft.com/en-us/defender-xdr/):
+  - `microsoft.defender.identity.city`: map from raw field `City` for `IdentityInfo` events
+  - `microsoft.defender.identity.country`: map from raw field `Country` for `IdentityInfo` events
+  - `microsoft.defender.identity.criticality_level`: map from raw field `CriticalityLevel` for `IdentityInfo` events
+  - `microsoft.defender.identity.department`: map from raw field `Department` for `IdentityInfo` events
+  - `microsoft.defender.identity.is_account_enabled`: map from raw field `IsAccountEnabled` for `IdentityInfo` events
+  - `microsoft.defender.identity.on_prem_sid`: map from raw field `OnPremSid` for `IdentityInfo` events
+  - `microsoft.defender.identity.risk_level_details`: map from raw field `RiskLevelDetails` for `IdentityInfo` events
+  - `microsoft.defender.observer.interface.vendor`: map from raw field `NetworkAdapterVendor` for `DeviceNetworkInfo` events
+  - `microsoft.defender.process.is_remote_session`: map from raw field `IsProcessRemoteSession` for all the event types when provided
+  - `microsoft.defender.process.remote_session.device_name`: map from raw field `ProcessRemoteSessionDeviceName` for all the event types when provided
+  - `microsoft.defender.process.remote_session.ip`: map from raw field `ProcessRemoteSessionIP` for all the event types when provided
+  - `microsoft.defender.threat.categories`: map from raw field `Categories` for `AlertEvidence` events
+  - `microsoft.defender.url_click.is_clicked_through`: map from raw field `IsClickedThrough` for `UrlClickEvents` events
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `email.sender.address`: map from raw field `SenderMailFromAddress` for `EmailEvents` events (previously only from raw field `AdditionalFields.Sender`)
+  - `event.action`: map from raw field `ActionType` for all the event types when raw fields `Action` and `DeliveryAction` are absent, and from raw field `OperationName` for `CloudAuditEvents` events
+  - `process.executable`: map from raw field `FolderPath` for `CloudProcessEvents` events
+  - `process.start`: map from raw field `ProcessCreationTime` for `CloudProcessEvents` events
+  - `source.port`: map from raw field `Port` for `IdentityLogonEvents` and `IdentityQueryEvents` events
+  - `user.id`: map from raw field `AccountObjectId` for `IdentityInfo`, `CloudAppEvents` and `CloudStorageAggregatedEvents` events when raw fields `AccountSid` and `RequestAccountSid` are absent
+- Extend parsing of existing custom fields:
+  - `action.properties.AccountObjectId`: map from raw field `AccountObjectId` for all the event types when provided (previously `CloudStorageAggregatedEvents` events only)
+  - `action.properties.AccountType`: map from raw field `AccountType` for all the event types when provided (previously `CloudStorageAggregatedEvents` events only)
+  - `action.properties.TeamsMessageId`: map from raw field `TeamsMessageId` for all the event types when provided (previously `MessageEvents` and `MessageUrlInfo` events only)
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `source.geo.city_name`: stop mapping from raw field `City` for `IdentityInfo` events, since it is the user's office city and not a network geolocation (now in `microsoft.defender.identity.city`)
+- Fix existing custom fields:
+  - `action.properties.ThreadSubtype`: map from raw field `ThreadSubType` (actual column casing) for `MessageEvents` events, ignoring the `None` placeholder value
+
 ## [1.0.13] - 2026-12-02
 
 ### Added
