@@ -127,9 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `host.name`: map from raw field `Computer` for XML-rendered collectors
   - `log.hostname`: map from raw field `Computer` for XML-rendered collectors
   - `network.transport`: translate numeric IANA protocol numbers (1 -> `icmp`, 6 -> `tcp`, 17 -> `udp`, 58 -> `ipv6-icmp`) instead of keeping the raw number, and lowercase textual protocol names
-  - `process.executable`: map from raw field `NewProcessName` for process creation events (4688) carrying raw field `Provider` instead of `SourceName` (SekoiaLab/integration#2305); map bare process names without a path (e.g. `System`) to `process.name` only; stop mapping the driver of Sysmon driver load events (6)
+  - `process.executable`: map from raw field `NewProcessName` for process creation events (4688) carrying raw field `Provider` instead of `SourceName`; map bare process names without a path (e.g. `System`) to `process.name` only; stop mapping the driver of Sysmon driver load events (6)
   - `process.hash.*`: stop mapping the scanned file hashes of Windows Defender events (1120) and the driver hashes of Sysmon driver load events (6), now in `file.hash.*`
-  - `process.name`: derive from `process.executable` for process creation events (4688) carrying raw field `Provider` instead of `SourceName` (SekoiaLab/integration#2305); stop mapping the driver of Sysmon driver load events (6)
+  - `process.name`: derive from `process.executable` for process creation events (4688) carrying raw field `Provider` instead of `SourceName`; stop mapping the driver of Sysmon driver load events (6)
   - `process.parent.working_directory`: stop deriving `\` from bare process names without a path
   - `process.pe.imphash`: stop mapping the driver import hash of Sysmon driver load events (6), now in `file.pe.imphash`
   - `process.pid`: map from the event's own process id instead of the NXLog header raw field `ProcessID` (the process that wrote the log, e.g. `lsass`/`System`) when the event data identifies a process
