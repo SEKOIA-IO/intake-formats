@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 43 detection rules: device security, signals from other tools, administrator activity, Secure Access changes, commands, applications
+
 ## [1.0.0] - 2026-10-27
 
 ### Added
