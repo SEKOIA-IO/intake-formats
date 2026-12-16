@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `file.code_signature.subject_name`: map from raw field `Signature` for Sysmon driver load events (6)
   - `file.code_signature.valid`: map from raw field `SignatureStatus` (`Valid`) for Sysmon driver load events (6)
   - `file.directory`: map from share access paths (5145), Windows Defender raw fields `Path` and `Threat resource path`, PowerShell script block raw field `Path` (4104), raw field `KeyFilePath` for key file operation events (5058) and raw field `FileName` for NXLog file integrity events (im_fim)
-  - `file.hash.sha1`: map from raw field `Digest` for NXLog file integrity events (im_fim), and from raw field `Hashes` for Sysmon driver load events (6) and Windows Defender events (1120)
+  - `file.hash.sha1`: map from raw field `Digest` for NXLog file integrity events (im_fim), and from raw field `Hashes` for Sysmon driver load events (6), Sysmon file events (15, 23, 24, 26, 28) and Windows Defender events (1120)
   - `file.hash.sha384`: map from raw field `Digest` for NXLog file integrity events (im_fim)
   - `file.hash.sha512`: map from raw field `Digest` for NXLog file integrity events (im_fim)
   - `file.mtime`: map from raw field `ModificationTime` for NXLog file integrity events (im_fim)
@@ -84,8 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `file.pe.imphash`: map from raw field `Hashes` for Sysmon driver load events (6)
   - `file.size`: map from raw field `FileSize` for NXLog file integrity events (im_fim)
   - `process.executable`: map from raw fields `NewProcessName` and `SourceImage` for every event carrying them, from raw field `Application` for Windows Filtering Platform events, from raw field `Process Name` for Windows Defender events and from raw field `CallerProcessName` for group and local group enumeration events (4798, 4799)
-  - `process.parent.pid`: map from raw fields `Creator Process ID` and `ParentProcessId` for every event carrying them (including scheduled task events 4698-4702), and from raw field `ProcessId` for process creation events (4688)
-  - `process.pid`: map from raw fields `ProcessId` (except 4688), `NewProcessId`, `CallerProcessId` (4798, 4799), `ClientProcessId` (4698-4702, 5058, 5379), `Process ID` in raw field `Message`, and Sysmon raw fields `ProcessId`/`SourceProcessId`, ignoring zero ids
+  - `process.parent.pid`: map from raw fields `Creator Process ID` and `ParentProcessId` for every event carrying them (including scheduled task events 4698-4702), and from raw field `ProcessId` for process creation events (4688), ignoring zero ids
+  - `process.pid`: map from raw fields `ProcessId` (except 4688), `NewProcessId`, `CallerProcessId` (4798, 4799), `ClientProcessId` (4698-4702, 5058, 5379), `Process ID` in raw field `Message`, and Sysmon raw fields `ProcessId`/`SourceProcessId` (top-level raw field first, then raw field `Message`), ignoring zero ids
   - `process.thread.id`: map from raw field `SourceThreadId` for Sysmon process access events (10)
   - `registry.hive`: map from raw field `ObjectName` for every event whose `ObjectType` is `Key`
   - `registry.key`: map from raw field `ObjectName` for every event whose `ObjectType` is `Key`
@@ -102,8 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `user.target.name`: map from raw field `MemberName` for every group membership event
 - Extend parsing of existing custom fields:
   - `action.properties.Content`: map from Sysmon raw field `Contents` for every event carrying it instead of a fixed event ID list
-  - `action.properties.HostApplication`: map from raw field `ContextInfo` for every event carrying it instead of a fixed event ID list (e.g. 4100)
-  - `action.properties.HostName`: map from raw field `ContextInfo` for every event carrying it instead of a fixed event ID list (e.g. 4100)
+  - `action.properties.HostApplication`: map from raw field `ContextInfo` for every event carrying it as a string instead of a fixed event ID list (e.g. 4100)
+  - `action.properties.HostName`: map from raw field `ContextInfo` for every event carrying it as a string instead of a fixed event ID list (e.g. 4100)
   - `action.properties.HostUrl`: map from Sysmon raw field `Contents` for every event carrying it instead of a fixed event ID list
   - `action.properties.OperationType`: map from raw field `Message` for every directory service change event carrying an `Operation:` section instead of 5136 only
   - `action.properties.ReasonCode`: map from raw field `ReasonCode` for every NPS event instead of 6274 only
@@ -128,7 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `log.hostname`: map from raw field `Computer` for XML-rendered collectors
   - `network.transport`: translate numeric IANA protocol numbers (1 -> `icmp`, 6 -> `tcp`, 17 -> `udp`, 58 -> `ipv6-icmp`) instead of keeping the raw number, and lowercase textual protocol names
   - `process.executable`: map from raw field `NewProcessName` for process creation events (4688) carrying raw field `Provider` instead of `SourceName`; map bare process names without a path (e.g. `System`) to `process.name` only; stop mapping the driver of Sysmon driver load events (6)
-  - `process.hash.*`: stop mapping the scanned file hashes of Windows Defender events (1120) and the driver hashes of Sysmon driver load events (6), now in `file.hash.*`
+  - `process.hash.*`: stop mapping the scanned file hashes of Windows Defender events (1120), the driver hashes of Sysmon driver load events (6) and the blocked file hashes of Sysmon file block shredding events (28), now in `file.hash.*`
   - `process.name`: derive from `process.executable` for process creation events (4688) carrying raw field `Provider` instead of `SourceName`; stop mapping the driver of Sysmon driver load events (6)
   - `process.parent.working_directory`: stop deriving `\` from bare process names without a path
   - `process.pe.imphash`: stop mapping the driver import hash of Sysmon driver load events (6), now in `file.pe.imphash`
