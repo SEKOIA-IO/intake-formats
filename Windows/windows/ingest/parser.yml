@@ -18,9 +18,30 @@ pipeline:
         output_field: event
     filter: '{{original.message.startswith(":{") == False}}'
 
+  - name: event_id
+    description: "Normalize EventID, which some collectors send as an object {content, Qualifiers} instead of a number"
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{(json.event.EventID.content if json.event.EventID is mapping else json.event.EventID) | string}}"
+        output_field: event
+        pattern: "^%{INT:value}$"
+
+  - name: dns_server_debug_packet
+    description: "Extract the opcode letter from a Windows DNS Server debug log PACKET line"
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-DNS-Server' and json.event.Context == 'PACKET' and json.event.Message is string}}"
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json.event.Message}}"
+        output_field: event
+        pattern: '%{DATA}\s(?:Snd|Rcv)\s+\S+\s+[0-9A-Fa-f]{4}\s+(?:R\s+)?(?<opcode>[A-Z?])\s+\[%{GREEDYDATA}'
+
   - name: parsed_message_kv
     description: "Extract fields from Message field"
-    filter: "{{json.event.Message != null and '<?xml' not in json.event.Message}}"
+    filter: "{{json.event.Message is string and '<?xml' not in json.event.Message}}"
     external:
       name: kv.parse-kv
       properties:
@@ -42,7 +63,7 @@ pipeline:
         item_sep: \n\t
 
   - name: parsed_message_request_client_info_fallback
-    filter: "{{((json.event.RequestClientInfo or '').strip() in ['', '-'] or (parsed_message_request_client_info.result.Process or '').strip() in ['', '-']) and json.event.Message != null and '<?xml' not in json.event.Message and (parsed_message_kv.result.RequestClientInfo or '').strip() not in ['', '-']}}"
+    filter: "{{((json.event.RequestClientInfo or '').strip() in ['', '-'] or (parsed_message_request_client_info.result.Process or '').strip() in ['', '-']) and json.event.Message is string and '<?xml' not in json.event.Message and (parsed_message_kv.result.RequestClientInfo or '').strip() not in ['', '-']}}"
     external:
       name: kv.parse-kv
       properties:
@@ -78,7 +99,7 @@ pipeline:
 
   - name: parsed_message_xml
     # issue #31452
-    filter: "{{json.event.Message != null and '<?xml' in json.event.Message}}"
+    filter: "{{json.event.Message is string and '<?xml' in json.event.Message}}"
     external:
       name: xml.parse-xml
       properties:
@@ -87,21 +108,21 @@ pipeline:
         output_field: result
 
   - name: parsed_task_content_xml
-    filter: "{{json.event.TaskContent != null and '<?xml' in json.event.TaskContent}}"
+    filter: "{{(json.event.TaskContent or json.event.TaskContentNew) != null and '<?xml' in (json.event.TaskContent or json.event.TaskContentNew)}}"
     external:
       name: xml.parse-xml
       properties:
         # The #BEGIN# pattern is used to keep the XML schema complete
-        input_field: "{{json.event.TaskContent.replace('<?xml', '#BEGIN#<?xml').split('#BEGIN#')[-1].split('>')[:-1]|join('>')}}>"
+        input_field: "{{(json.event.TaskContent or json.event.TaskContentNew).replace('<?xml', '#BEGIN#<?xml').split('#BEGIN#')[-1].split('>')[:-1]|join('>')}}>"
         output_field: result
 
   - name: parsed_task_content_xml
-    filter: "{{json.event.TaskContent != null and '&lt;?xml' in json.event.TaskContent}}"
+    filter: "{{(json.event.TaskContent or json.event.TaskContentNew) != null and '&lt;?xml' in (json.event.TaskContent or json.event.TaskContentNew)}}"
     external:
       name: xml.parse-xml
       properties:
         # The #BEGIN# pattern is used to keep the XML schema complete
-        input_field: '{{json.event.TaskContent.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").replace("<?xml", "#BEGIN#<?xml").split("#BEGIN#")[-1].split(">")[:-1]|join(">")}}>'
+        input_field: '{{(json.event.TaskContent or json.event.TaskContentNew).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").replace("<?xml", "#BEGIN#<?xml").split("#BEGIN#")[-1].split(">")[:-1]|join(">")}}>'
         output_field: result
 
   - name: source_ip_ip_address
@@ -116,7 +137,7 @@ pipeline:
 
   - name: smb_client_address
     description: "Decode the IPv4 sockaddr supplied by SMB Server authentication events"
-    filter: "{{json.event.SourceName == 'Microsoft-Windows-SMBServer' and (json.event.EventID | int) == 551}}"
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-SMBServer' and (event_id.event.value | int) == 551}}"
     external:
       name: grok.match
       properties:
@@ -132,7 +153,7 @@ pipeline:
 
   - name: smb_client_address
     description: "Try the EventData address when the top-level SMB address cannot be decoded"
-    filter: "{{json.event.SourceName == 'Microsoft-Windows-SMBServer' and (json.event.EventID | int) == 551 and smb_client_address.event.port == null}}"
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-SMBServer' and (event_id.event.value | int) == 551 and smb_client_address.event.port == null}}"
     external:
       name: grok.match
       properties:
@@ -158,7 +179,7 @@ pipeline:
 
   - name: sysmon_15
     description: issue 17164
-    filter: "{{parsed_message_kv.result.Contents != null and json.event.EventID == 15 }}"
+    filter: "{{parsed_message_kv.result.Contents != null}}"
     external:
       name: grok.match
       properties:
@@ -181,7 +202,7 @@ pipeline:
           (%{URIPROTO:scheme}://)?(?:%{URIHOST:domain})?(?:%{URIPATHPARAM:path})
 
   - name: patch_5136
-    filter: "{{json.event.EventID == 5136 and json.event.Message != null}}"
+    filter: "{{json.event.Message is string and 'Operation:' in json.event.Message}}"
     external:
       name: grok.match
       properties:
@@ -194,7 +215,7 @@ pipeline:
           MESSAGE_OPERATION_TYPE: "%{DATA}Operation:#NEWLINE#\tType:\t%{DATA:OperationType}#NEWLINE#\t%{GREEDYDATA}"
 
   - name: patch_4103
-    filter: "{{json.event.ContextInfo != null and json.event.EventID == 4103}}"
+    filter: "{{json.event.ContextInfo != null}}"
     external:
       name: grok.match
       description: #NEWLINE# is used because grok does not match multi-line fields and the KV stage does not support this field format.
@@ -208,7 +229,7 @@ pipeline:
           CONTEXTINFO_EN: "(%{SPACE}Severity = %{DATA:Severity}#NEWLINE#%{SPACE}Host Name = %{DATA:HostName}#NEWLINE#%{SPACE}Host Version = %{DATA:HostVersion}#NEWLINE#%{SPACE}Host ID = %{DATA:HostID}#NEWLINE#%{SPACE}Host Application = %{DATA:HostApplication}#NEWLINE#%{SPACE}Engine Version = %{DATA:EnginVersion}#NEWLINE#%{SPACE}Runspace ID = %{DATA:RunspaceID}#NEWLINE#%{SPACE}Pipeline ID = %{DATA:PipelineID}#NEWLINE#%{SPACE}Command Name = %{DATA:CommandName}#NEWLINE#%{SPACE}Command Type = %{DATA:CommandType}#NEWLINE#%{SPACE}Script Name = %{DATA:ScriptName}#NEWLINE#%{SPACE}Command Path = %{DATA:CommandPath}#NEWLINE#%{SPACE}Sequence Number = %{DATA:SequenceNumber}#NEWLINE#%{SPACE}User = %{DATA:User}#NEWLINE#%{SPACE}Connected User = %{DATA:ConnectedUser}#NEWLINE#%{SPACE}Shell ID = %{DATA:ShellID}#NEWLINE#)"
 
   - name: message_failure_reason
-    filter: "{{json.event.Message != null and 'Failure Reason' in json.event.Message}}"
+    filter: "{{json.event.Message is string and 'Failure Reason' in json.event.Message}}"
     external:
       name: grok.match
       properties:
@@ -220,7 +241,7 @@ pipeline:
 
   - name: network_object
     description: #NEWLINE# is used because grok does not match multi-line fields and the KV stage does not support this field format.
-    filter: "{{json.event.Message != null and 'Accesses' in json.event.Message}}"
+    filter: "{{json.event.Message is string and 'Accesses' in json.event.Message}}"
     external:
       name: grok.match
       properties:
@@ -231,7 +252,7 @@ pipeline:
           (%{GREEDYDATA}Accesses:%{DATA:Accesses}#NEWLINE#\t\t\t\t#NEWLINE#%{GREEDYDATA})
 
   - name: parse_event_2946
-    filter: "{{json.event.Message != null and 'CN' in json.event.Message}}"
+    filter: "{{json.event.Message is string and 'CN' in json.event.Message}}"
     external:
       name: grok.match
       properties:
@@ -242,7 +263,7 @@ pipeline:
           %{GREEDYDATA} #NEWLINE#CN=%{USER:target}%{GREEDYDATA}Caller IP: #NEWLINE#%{IP:ip}:%{INT:port}
 
   - name: parse_event_2500
-    filter: "{{json.event.Message != null and json.event.EventID == 2500}}"
+    filter: "{{json.event.Message is string and (event_id.event.value | int) == 2500}}"
     external:
       name: grok.match
       properties:
@@ -265,6 +286,7 @@ pipeline:
     external:
       name: grok.match
       properties:
+        raise_errors: false
         input_field: "{{json.event.MemberName}}"
         output_field: message
         pattern: "[Cc][Nn]=%{DATA:member_name},%{GREEDYDATA}"
@@ -280,11 +302,11 @@ pipeline:
   - name: process_ids
   - name: set_source_fields
   - name: set_smb_authentication_fields
-    filter: "{{json.event.SourceName == 'Microsoft-Windows-SMBServer' and (json.event.EventID | int) == 551}}"
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-SMBServer' and (event_id.event.value | int) == 551}}"
   - name: action_outcome
   - name: event_outcome
   - name: set_dll
-    filter: "{{ json.event.SourceName == 'Microsoft-Windows-Sysmon' and json.event.EventID == 7}}"
+    filter: "{{ (json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) == 7}}"
   - name: hashes
   - name: network_type
   - name: set_url
@@ -293,11 +315,26 @@ pipeline:
   - name: action_target
   - name: destination
   - name: set_event_2946
-    filter: "{{json.event.get('EventID') == 2946 and json.event.Message != null}}"
+    filter: "{{(event_id.event.value | int) == 2946 and json.event.Message is string}}"
   - name: set_network_policy_fields
-    filter: "{{ json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and json.event.EventID in [6272, 6273, 6274, 6275, 6276, 6277, 6278, 6279, 6280]}}"
+    filter: "{{ (json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) in [6272, 6273, 6274, 6275, 6276, 6277, 6278, 6279, 6280]}}"
   - name: set_ntlm_fields
-    filter: "{{json.event.SourceName == 'Microsoft-Windows-NTLM' and json.event.Channel == 'Microsoft-Windows-NTLM/Operational'}}"
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-NTLM' and json.event.Channel == 'Microsoft-Windows-NTLM/Operational'}}"
+  - name: set_network_fields
+  - name: set_process_details
+  - name: set_sysmon_driver_loaded
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) == 6}}"
+  - name: set_account_management_fields
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing'}}"
+  - name: set_service_fields
+  - name: set_error_code
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing'}}"
+  - name: set_defender_fields
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Windows Defender'}}"
+  - name: set_nxlog_fim_fields
+    filter: "{{json.event.SourceModuleType == 'im_fim' and json.event.Object != null}}"
+  - name: set_dns_server_debug_fields
+    filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-DNS-Server' and json.event.Context == 'PACKET'}}"
   - name: rule
   - name: finalize
 
@@ -311,10 +348,17 @@ stages:
   destination:
     actions:
       - set:
-          destination.ip: "{{json.event.DestinationIp or json.event.DestAddress}}"
+          destination.ip: "{{(json.event.DestinationIp or json.event.DestAddress) if ((json.event.DestinationIp or json.event.DestAddress) | is_ipaddress) else ''}}"
           destination.port: "{{json.event.DestinationPort or json.event.DestPort}}"
           destination.domain: "{{json.event.DestinationHostname or final.url.domain}}"
           destination.address: "{{json.event.DestinationAddress or json.event.DestAddress or final.url.domain}}"
+
+      # Some collectors render addresses as "ip:port" (e.g. FailoverClustering 5159)
+      - set:
+          destination.ip: "{{json.event.DestAddress.rsplit(':', 1)[0]}}"
+          destination.address: "{{json.event.DestAddress.rsplit(':', 1)[0]}}"
+          destination.port: "{{json.event.DestAddress.rsplit(':', 1)[1]}}"
+        filter: "{{json.event.DestAddress is string and not (json.event.DestAddress | is_ipaddress) and ':' in json.event.DestAddress and json.event.DestAddress.rsplit(':', 1)[1].isdigit() and (json.event.DestAddress.rsplit(':', 1)[0] | is_ipaddress)}}"
 
   set_dll:
     actions:
@@ -327,8 +371,30 @@ stages:
           dll.hash.md5: "{{parsed_hashes_kv.result.MD5 or parsed_hashes_kv_2.result.MD5}}"
           dll.hash.sha256: "{{parsed_hashes_kv.result.SHA256 or parsed_hashes_kv_2.result.SHA256}}"
 
+      - set:
+          dll.pe.company: "{{json.event.Company if json.event.Company != '-' else ''}}"
+          dll.pe.description: "{{json.event.Description if json.event.Description != '-' else ''}}"
+          dll.pe.file_version: "{{json.event.FileVersion if json.event.FileVersion != '-' else ''}}"
+          dll.pe.product: "{{json.event.Product if json.event.Product != '-' else ''}}"
+          dll.pe.original_file_name: "{{json.event.OriginalFileName if json.event.OriginalFileName != '-' else ''}}"
+          dll.code_signature.subject_name: "{{json.event.Signature if json.event.Signature != '-' else ''}}"
+          dll.code_signature.status: "{{json.event.SignatureStatus if json.event.SignatureStatus != '-' else ''}}"
+
+      - set:
+          dll.code_signature.exists: "{{json.event.Signed == 'true'}}"
+        filter: "{{json.event.Signed in ['true', 'false']}}"
+
+      - set:
+          dll.code_signature.valid: "{{json.event.SignatureStatus == 'Valid'}}"
+        filter: "{{json.event.SignatureStatus not in [null, '-', '']}}"
+
   set_file:
     actions:
+      # Sysmon 17/18 (pipe created/connected): same convention as the Beats/winlogbeat format
+      - set:
+          file.name: "{{json.event.PipeName}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) in [17, 18] and json.event.PipeName not in [null, '', '-']}}"
+
       - set:
           file.name: '{{(json.event.LocalName or json.event.TargetFilename).split("\\")[-1] }}'
           file.path: "{{(json.event.LocalName or json.event.TargetFilename)}}"
@@ -338,28 +404,213 @@ stages:
       - set:
           file.name: '{{json.event.name.split("\\")[-1]}}'
           file.path: "{{json.event.name}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Bits-Client' and json.event.EventID in (59,60)}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Bits-Client' and (event_id.event.value | int) in (59,60)}}"
 
       - set:
           file.name: '{{json.event.ObjectName.split("\\")[-1]}}'
           file.path: "{{json.event.ObjectName}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and json.event.EventID == 4663 and json.event.ObjectType in ['File', 'Process']}}"
+        filter: "{{json.event.ObjectType in ['File', 'Process'] and json.event.ObjectName not in [null, '-', '']}}"
 
       - set:
           file.name: '{{json.event.script.name.split("\\")[-1]}}'
           file.path: "{{json.event.script.name }}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-PowerShell'}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-PowerShell'}}"
 
       - set:
           file.pe.imphash: "{{parsed_hashes_kv.result.IMPHASH or parsed_hashes_kv_2.result.IMPHASH}}"
           file.hash.md5: "{{parsed_hashes_kv.result.MD5 or parsed_hashes_kv_2.result.MD5}}"
           file.hash.sha256: "{{parsed_hashes_kv.result.SHA256 or parsed_hashes_kv_2.result.SHA256}}"
-        filter: "{{json.event.EventID in (15,23,24,26,28) }}"
+        filter: "{{(event_id.event.value | int) in (6,15,23,24,26,28) }}"
 
       - set:
           file.name: '{{json.event.Message.split(" ")[0].split("\\")[-1]}}'
           file.path: "{{json.event.Message.split(' ')[0]}}"
-        filter: "{{json.event.EventID in (8002, 8005)}}"
+        filter: "{{(event_id.event.value | int) in (8002, 8005) and json.event.Message is string}}"
+
+      - set:
+          file.path: "{{json.event.Path}}"
+          file.name: '{{json.event.Path.split("\\")[-1]}}'
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-PowerShell' and (event_id.event.value | int) == 4104 and json.event.Path is string and json.event.Path.strip() != ''}}"
+
+      # 5058: key file operation
+      - set:
+          file.path: "{{json.event.KeyFilePath}}"
+          file.name: '{{json.event.KeyFilePath.split("\\")[-1]}}'
+          file.directory: '{{json.event.KeyFilePath.split("\\")[:-1] | join("\\")}}'
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 5058 and json.event.KeyFilePath is string and json.event.KeyFilePath not in ['-', '']}}"
+
+      # 5145: detailed file share access
+      - set:
+          file.path: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\")}}\{{json.event.RelativeTargetName}}'
+          file.name: '{{json.event.RelativeTargetName.rstrip("\\").split("\\")[-1]}}'
+        filter: "{{json.event.ShareLocalPath not in [null, '-', ''] and json.event.RelativeTargetName not in [null, '-', '']}}"
+
+      - set:
+          file.directory: '{{final.file.path.split("\\")[:-1] | join("\\")}}'
+        filter: "{{json.event.ShareLocalPath not in [null, '-', ''] and json.event.RelativeTargetName not in [null, '-', ''] and final.file.path != null}}"
+
+  set_network_fields:
+    actions:
+      # Q12: address of the host that sent the event to the NXLog network input
+      - set:
+          host.ip: ["{{json.event.MessageSourceAddress}}"]
+        filter: "{{json.event.MessageSourceAddress | is_ipaddress}}"
+
+      - set:
+          network.direction: "egress"
+        filter: "{{json.event.Initiated == 'true'}}"
+
+      - set:
+          network.direction: "ingress"
+        filter: "{{json.event.Initiated == 'false'}}"
+
+      - set:
+          network.direction: "ingress"
+        filter: "{{json.event.Direction == '%%14592'}}"
+
+      - set:
+          network.direction: "egress"
+        filter: "{{json.event.Direction == '%%14593'}}"
+
+      - set:
+          network.iana_number: "{{json.event.Protocol}}"
+        filter: "{{json.event.Protocol != null and (json.event.Protocol | string).isdigit()}}"
+
+      - set:
+          network.transport: "{{ {'1': 'icmp', '6': 'tcp', '17': 'udp', '58': 'ipv6-icmp'}[json.event.Protocol | string] }}"
+        filter: "{{json.event.Protocol != null and (json.event.Protocol | string) in ['1', '6', '17', '58']}}"
+
+      - set:
+          source.domain: "{{json.event.WorkstationName}}"
+        filter: "{{json.event.WorkstationName not in [null, '-', ''] and (final.source == null or final.source.domain == null)}}"
+
+  set_process_details:
+    actions:
+      - set:
+          process.entity_id: "{{json.event.ProcessGuid}}"
+          process.parent.entity_id: "{{json.event.ParentProcessGuid}}"
+
+      - set:
+          process.entity_id: "{{json.event.SourceProcessGuid or json.event.SourceProcessGUID}}"
+        filter: "{{(json.event.SourceProcessGuid or json.event.SourceProcessGUID) != null}}"
+
+      - set:
+          process.parent.user.name: '{{json.event.ParentUser.split("\\")[-1]}}'
+        filter: "{{json.event.ParentUser not in [null, '-', '']}}"
+
+      - set:
+          process.user.name: '{{json.event.User.split("\\")[-1]}}'
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and json.event.User is string and json.event.User not in ['-', '']}}"
+
+      - set:
+          process.pe.company: "{{json.event.Company if json.event.Company != '-' else ''}}"
+          process.pe.description: "{{json.event.Description if json.event.Description != '-' else ''}}"
+          process.pe.file_version: "{{json.event.FileVersion if json.event.FileVersion != '-' else ''}}"
+          process.pe.product: "{{json.event.Product if json.event.Product != '-' else ''}}"
+          process.pe.original_file_name: "{{json.event.OriginalFileName if json.event.OriginalFileName != '-' else ''}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) == 1}}"
+
+      - set:
+          process.exit_code: "{{json.event.Status | int(base=16)}}"
+        filter: "{{(event_id.event.value | int) == 4689 and json.event.Status is string and json.event.Status.lower().startswith('0x')}}"
+
+  set_sysmon_driver_loaded:
+    actions:
+      - set:
+          file.path: "{{json.event.ImageLoaded}}"
+          file.name: '{{json.event.ImageLoaded.split("\\")[-1]}}'
+        filter: "{{json.event.ImageLoaded not in [null, '-', '']}}"
+
+      - set:
+          file.code_signature.subject_name: "{{json.event.Signature if json.event.Signature != '-' else ''}}"
+          file.code_signature.status: "{{json.event.SignatureStatus if json.event.SignatureStatus != '-' else ''}}"
+
+      - set:
+          file.code_signature.exists: "{{json.event.Signed == 'true'}}"
+        filter: "{{json.event.Signed in ['true', 'false']}}"
+
+      - set:
+          file.code_signature.valid: "{{json.event.SignatureStatus == 'Valid'}}"
+        filter: "{{json.event.SignatureStatus not in [null, '-', '']}}"
+
+  set_account_management_fields:
+    actions:
+      - set:
+          user.target.full_name: "{{json.event.DisplayName}}"
+        filter: "{{(event_id.event.value | int) in [4720, 4741, 4742] and json.event.DisplayName not in [null, '-', '%%1793', '']}}"
+
+      - set:
+          user.changes.full_name: "{{json.event.DisplayName}}"
+        filter: "{{(event_id.event.value | int) == 4738 and json.event.DisplayName not in [null, '-', '%%1793', '']}}"
+
+      - set:
+          user.changes.name: "{{json.event.SamAccountName}}"
+        filter: "{{(event_id.event.value | int) == 4738 and json.event.SamAccountName not in [null, '-', '%%1793', '']}}"
+
+      - set:
+          group.id: "{{json.event.TargetSid if json.event.TargetSid != '-' else ''}}"
+          group.name: "{{json.event.TargetUserName if json.event.TargetUserName != '-' else ''}}"
+          group.domain: "{{json.event.TargetDomainName if json.event.TargetDomainName != '-' else ''}}"
+        filter: "{{(event_id.event.value | int) in [4727, 4730, 4731, 4734, 4735, 4737, 4744, 4745, 4748, 4749, 4750, 4753, 4754, 4755, 4758, 4759, 4760, 4763, 4764, 4799]}}"
+
+      - set:
+          user.target.group.id: "{{json.event.TargetSid if json.event.TargetSid != '-' else ''}}"
+          user.target.group.name: "{{json.event.TargetUserName if json.event.TargetUserName != '-' else ''}}"
+          user.target.group.domain: "{{json.event.TargetDomainName if json.event.TargetDomainName != '-' else ''}}"
+          user.target.id: "{{json.event.MemberSid if json.event.MemberSid != '-' else ''}}"
+        filter: "{{(event_id.event.value | int) in [4728, 4729, 4732, 4733, 4746, 4747, 4751, 4752, 4756, 4757, 4761, 4762, 4785, 4786, 4787, 4788]}}"
+
+  set_service_fields:
+    actions:
+      # On 4768/4769, ServiceName is the Kerberos service account, not a Windows service
+      - set:
+          service.name: "{{json.event.ServiceName}}"
+        filter: "{{(event_id.event.value | int) in [4697, 7045] and json.event.ServiceName not in [null, '-', '']}}"
+
+  set_error_code:
+    actions:
+      - set:
+          error.code: "{{json.event.SubStatus if json.event.SubStatus not in [null, '-', '', '0x0'] else json.event.Status}}"
+        filter: "{{(event_id.event.value | int) == 4625}}"
+
+      - set:
+          error.code: "{{json.event.Status}}"
+        filter: "{{(event_id.event.value | int) in [4771, 4776] and json.event.Status not in [null, '-', '']}}"
+
+      - set:
+          error.code: "{{json.event.Status}}"
+        filter: "{{(event_id.event.value | int) in [4768, 4769] and json.event.Status not in [null, '-', '', '0x0']}}"
+
+  set_defender_fields:
+    actions:
+      - set:
+          process.executable: '{{json.event.get("Process Name")}}'
+        filter: '{{(event_id.event.value | int) in [1116, 1117] and json.event.get("Process Name") is string and json.event.get("Process Name") not in ["", "-", "Unknown"] and "\\" in json.event.get("Process Name")}}'
+
+      - set:
+          process.name: '{{json.event.get("Process Name")}}'
+        filter: '{{(event_id.event.value | int) in [1116, 1117] and json.event.get("Process Name") is string and json.event.get("Process Name") not in ["", "-", "Unknown"] and "\\" not in json.event.get("Process Name")}}'
+
+      - set:
+          file.path: '{{json.event.Path[6:].split(";")[0]}}'
+          file.name: '{{json.event.Path[6:].split(";")[0].split("\\")[-1]}}'
+        filter: '{{(event_id.event.value | int) in [1116, 1117] and json.event.Path is string and json.event.Path.startswith("file:_")}}'
+
+      - set:
+          event.severity: '{{json.event.get("Severity ID") | int}}'
+        filter: '{{(event_id.event.value | int) in [1116, 1117] and (json.event.get("Severity ID") | string).isdigit()}}'
+
+      - set:
+          file.path: '{{json.event.get("Threat resource path")}}'
+          file.name: '{{json.event.get("Threat resource path").split("\\")[-1]}}'
+        filter: '{{(event_id.event.value | int) == 1120 and json.event.get("Threat resource path") not in [null, "", "-"]}}'
+
+      # 1120: the hashes describe the scanned file, not a process
+      - set:
+          file.hash.sha1: "{{parsed_hashes_kv_2.result.SHA1 or parsed_hashes_kv.result.SHA1}}"
+          file.hash.md5: "{{parsed_hashes_kv_2.result.MD5 or parsed_hashes_kv.result.MD5}}"
+          file.hash.sha256: "{{parsed_hashes_kv_2.result.SHA256 or parsed_hashes_kv.result.SHA256}}"
+        filter: "{{(event_id.event.value | int) == 1120}}"
 
   set_event_2946:
     actions:
@@ -373,6 +624,105 @@ stages:
       - set:
           source.ip: "{{parse_event_2946.event.ip}}"
         filter: "{{parse_event_2946.event.ip | is_ipaddress}}"
+
+  set_nxlog_fim_fields:
+    description: "NXLog file integrity monitoring (im_fim) events"
+    actions:
+      - set:
+          event.category: ["file"]
+          event.action: "{{json.event.EventType | lower}}"
+        filter: "{{json.event.EventType is string}}"
+
+      - set:
+          event.type:
+            [
+              "{{ {'ADD': 'creation', 'CHANGE': 'change', 'RENAME': 'change', 'DELETE': 'deletion'}[json.event.EventType] }}",
+            ]
+        filter: "{{json.event.EventType in ['ADD', 'CHANGE', 'RENAME', 'DELETE']}}"
+
+      - set:
+          file.path: "{{json.event.FileName}}"
+          file.name: '{{json.event.FileName.split("\\")[-1]}}'
+          file.directory: '{{json.event.FileName.split("\\")[:-1] | join("\\")}}'
+        filter: "{{json.event.FileName is string and json.event.FileName != ''}}"
+
+      - set:
+          file.size: "{{json.event.FileSize}}"
+          file.mtime: "{{json.event.ModificationTime}}"
+
+      - set:
+          file.type: "{{ {'FILE': 'file', 'DIRECTORY': 'dir'}[json.event.Object] }}"
+        filter: "{{json.event.Object in ['FILE', 'DIRECTORY']}}"
+
+      - set:
+          file.hash.md5: "{{json.event.Digest | lower}}"
+        filter: "{{json.event.Digest is string and (json.event.DigestName or '') | lower == 'md5'}}"
+
+      - set:
+          file.hash.sha1: "{{json.event.Digest | lower}}"
+        filter: "{{json.event.Digest is string and (json.event.DigestName or '') | lower == 'sha1'}}"
+
+      - set:
+          file.hash.sha256: "{{json.event.Digest | lower}}"
+        filter: "{{json.event.Digest is string and (json.event.DigestName or '') | lower == 'sha256'}}"
+
+      - set:
+          file.hash.sha384: "{{json.event.Digest | lower}}"
+        filter: "{{json.event.Digest is string and (json.event.DigestName or '') | lower == 'sha384'}}"
+
+      - set:
+          file.hash.sha512: "{{json.event.Digest | lower}}"
+        filter: "{{json.event.Digest is string and (json.event.DigestName or '') | lower == 'sha512'}}"
+
+  set_dns_server_debug_fields:
+    description: "NXLog-parsed Windows DNS Server debug log (PACKET) events"
+    actions:
+      - set:
+          dns.question.type: "{{json.event.QueryType}}"
+          dns.response_code: "{{json.event.ResponseCode}}"
+          dns.id: "{{json.event.TransactionID}}"
+
+      - set:
+          dns.type: "query"
+        filter: "{{json.event.DnsType == 'Query'}}"
+
+      - set:
+          dns.type: "answer"
+        filter: "{{json.event.DnsType == 'Response'}}"
+
+      - set:
+          network.direction: "ingress"
+        filter: "{{json.event.Direction == 'Rcv'}}"
+
+      # On sent packets, the logged IP address is the remote peer receiving the packet
+      - delete:
+          - source.ip
+          - source.address
+        filter: "{{json.event.Direction == 'Snd' and json.event.SourceIp | is_ipaddress}}"
+
+      - set:
+          destination.ip: "{{json.event.SourceIp}}"
+          destination.address: "{{json.event.SourceIp}}"
+        filter: "{{json.event.Direction == 'Snd' and json.event.SourceIp | is_ipaddress}}"
+
+      - set:
+          network.direction: "egress"
+        filter: "{{json.event.Direction == 'Snd'}}"
+
+      # Q13: dns.op_code normalized to its ECS definition from the opcode letter of the raw packet line;
+      # the raw letter is kept in action.properties.DnsOpcode
+      - set:
+          action.properties.DnsOpcode: "{{dns_server_debug_packet.event.opcode}}"
+        filter: "{{dns_server_debug_packet.event.opcode != null}}"
+
+      - translate:
+        dictionary:
+          Q: QUERY
+          N: NOTIFY
+          U: UPDATE
+        mapping:
+          final.action.properties.DnsOpcode: dns.op_code
+        filter: "{{dns_server_debug_packet.event.opcode in ['Q', 'N', 'U']}}"
 
   finalize:
     actions:
@@ -388,6 +738,7 @@ stages:
 
           file.pe.imphash: "{{final.file.pe.imphash | lower}}"
           file.hash.md5: "{{final.file.hash.md5 | lower}}"
+          file.hash.sha1: "{{final.file.hash.sha1 | lower}}"
           file.hash.sha256: "{{final.file.hash.sha256 | lower}}"
 
           dll.hash.imphash: "{{final.dll.pe.imphash | lower}}"
@@ -421,7 +772,7 @@ stages:
 
       - set:
           process.name: "{{parsed_message_request_client_info_fallback.result.Process.strip()}}"
-        filter: "{{((json.event.RequestClientInfo or '').strip() in ['', '-'] or (parsed_message_request_client_info.result.Process or '').strip() in ['', '-']) and json.event.Message != null and '<?xml' not in json.event.Message and (parsed_message_kv.result.RequestClientInfo or '').strip() not in ['', '-'] and (parsed_message_request_client_info_fallback.result.Process or '').strip() not in ['', '-']}}"
+        filter: "{{((json.event.RequestClientInfo or '').strip() in ['', '-'] or (parsed_message_request_client_info.result.Process or '').strip() in ['', '-']) and json.event.Message is string and '<?xml' not in json.event.Message and (parsed_message_kv.result.RequestClientInfo or '').strip() not in ['', '-'] and (parsed_message_request_client_info_fallback.result.Process or '').strip() not in ['', '-']}}"
 
       - set:
           process.name: "{{final.process.executable | basename}}"
@@ -429,7 +780,7 @@ stages:
 
       - set:
           process.working_directory: "{{final.process.executable | dirname}}\\"
-        filter: "{{final.process.executable != null and final.process.working_directory == null}}"
+        filter: "{{final.process.executable != null and final.process.working_directory == null and '\\\\' in final.process.executable}}"
 
       - set:
           process.parent.name: "{{final.process.parent.executable | basename}}"
@@ -437,11 +788,11 @@ stages:
 
       - set:
           process.parent.working_directory: "{{final.process.parent.executable | dirname }}\\"
-        filter: "{{final.process.parent.executable != null and final.process.parent.working_directory == null}}"
+        filter: "{{final.process.parent.executable != null and final.process.parent.working_directory == null and '\\\\' in final.process.parent.executable}}"
 
       - set:
           process.name: "powershell.exe"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-PowerShell'}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-PowerShell'}}"
 
       - set:
           # see #14998
@@ -452,24 +803,24 @@ stages:
     actions:
       - name: set
         set:
-          "@timestamp": "{{json.event.UtcTime}}"
+          "@timestamp": "{{json.event.UtcTime or json.event.TimeCreated}}"
           file.name: "{{json.event.name}}"
           process.command_line: "{{json.event.CommandLine or parse_event_2500_json.event.CommandLine}}"
           process.parent.command_line: "{{json.event.ParentCommandLine}}"
-          action.record_id: "{{json.event.RecordNumber}}"
+          action.record_id: "{{json.event.RecordNumber or json.event.EventRecordID}}"
           action.type: "{{json.event.Channel}}"
           destination.domain: "{{json.event.DestinationHostname}}"
-          destination.ip: "{{json.event.DestAddress or json.event.DestinationIp}}"
+          destination.ip: "{{(json.event.DestAddress or json.event.DestinationIp) if ((json.event.DestAddress or json.event.DestinationIp) | is_ipaddress) else ''}}"
           destination.port: "{{json.event.DestPort or json.event.DestinationPort}}"
-          event.code: "{{json.event.EventID}}"
-          action.id: "{{json.event.EventID}}"
-          event.provider: "{{json.event.SourceName}}"
-          event.reason: "{{(json.event.Description if json.event.Description != '-' else '') or (json.event.FailureReasonResolved or '').strip() or ((json.event.FailureReason or '').strip() if '%%' not in (json.event.FailureReason or '') else '') or message_failure_reason.result.FailureReason or (json.event.FailureReason or '').strip()}}"
+          event.code: "{{event_id.event.value}}"
+          action.id: "{{event_id.event.value}}"
+          event.provider: "{{json.event.SourceName or json.event.Provider}}"
+          event.reason: "{{(json.event.FailureReasonResolved or '').strip() or ((json.event.FailureReason or '').strip() if '%%' not in (json.event.FailureReason or '') else '') or message_failure_reason.result.FailureReason or (json.event.FailureReason or '').strip()}}"
           file.created: "{{json.event.CreationUtcTime}}"
           file.owner: "{{json.event.jobOwner}}"
-          log.hostname: "{{json.event.Hostname}}"
+          log.hostname: "{{json.event.Hostname or json.event.Computer}}"
           log.level: "{{json.event.Severity}}"
-          network.transport: "{{json.event.Protocol}}"
+          network.transport: "{{(json.event.Protocol | lower) if (json.event.Protocol is string and not json.event.Protocol.isdigit()) else json.event.Protocol}}"
           os.family: "windows"
           os.platform: "windows"
           process.name: "{{process.executable}}"
@@ -477,29 +828,43 @@ stages:
           process.parent.executable: "{{json.event.ParentImage or json.event.ParentProcessName}}"
           process.parent.name: "{{process.parent.executable | basename}}"
           process.ppid: "{{json.event.ParentProcessId}}"
-          process.thread.id: "{{json.event.ThreadID}}"
+          process.thread.id: "{{json.event.ThreadID if json.event.EventID != null and (json.event.ThreadID | string).isdigit() else ''}}"
           process.working_directory: "{{json.event.CurrentDirectory }}"
           source.domain: "{{json.event.SourceHostname}}"
           source.port: "{{json.event.SourcePort}}"
           url.original: "{{json.event.url or json.event.RemoteName}}"
           user.id: "{{json.event.SubjectUserSid or json.event.UserID}}"
+          user.target.id: "{{json.event.TargetUserSid or (json.event.TargetSid if (event_id.event.value | int) in [4720, 4722, 4723, 4724, 4725, 4726, 4738, 4740, 4741, 4742, 4743, 4765, 4766, 4767, 4768, 4771, 4780, 4781, 4798] else null)}}"
+          host.name: "{{json.event.Hostname or json.event.Computer}}"
+          host.hostname: "{{(json.event.Hostname or json.event.Computer or '').split('.') | first}}"
+
+      # On group membership and group management events, TargetUserName/TargetDomainName describe the group (see set_account_management_fields)
+      - set:
           user.target.name: "{{json.event.TargetUserName if json.event.TargetUserName != '-' else ''}}"
           user.target.domain: "{{json.event.TargetDomainName if json.event.TargetDomainName != '-' else ''}}"
-          user.target.id: "{{json.event.TargetUserSid or (json.event.TargetSid if (json.event.EventID | int) in [4720, 4738] else null)}}"
-          host.name: "{{json.event.Hostname}}"
-          host.hostname: "{{json.event.Hostname.split('.') | first}}"
+        filter: "{{(event_id.event.value | int) not in [4728, 4729, 4732, 4733, 4746, 4747, 4751, 4752, 4756, 4757, 4761, 4762, 4785, 4786, 4787, 4788] and (event_id.event.value | int) not in [4727, 4730, 4731, 4734, 4735, 4737, 4744, 4745, 4748, 4749, 4750, 4753, 4754, 4755, 4758, 4759, 4760, 4763, 4764, 4799]}}"
+
       - set:
           user.target.name: "{{json.event.TargetUserName.split('@', 1) | first}}"
           user.target.domain: "{{json.event.TargetUserName.split('@', 1) | last}}"
-        filter: "{{json.event.TargetUserName != null and '@' in json.event.TargetUserName}}"
+        filter: "{{json.event.TargetUserName is string and '@' in json.event.TargetUserName and (event_id.event.value | int) not in [4728, 4729, 4732, 4733, 4746, 4747, 4751, 4752, 4756, 4757, 4761, 4762, 4785, 4786, 4787, 4788] and (event_id.event.value | int) not in [4727, 4730, 4731, 4734, 4735, 4737, 4744, 4745, 4748, 4749, 4750, 4753, 4754, 4755, 4758, 4759, 4760, 4763, 4764, 4799]}}"
+
+      # Sysmon 255 (error report): Description is the error message
+      - set:
+          error.message: "{{json.event.Description}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) == 255 and json.event.Description not in [null, '', '-']}}"
 
       - set:
           event.reason: "{{json.event.FailureReasonResolved.strip()}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and (json.event.EventID | int) == 4625 and (json.event.FailureReasonResolved or '').strip() != ''}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 4625 and (json.event.FailureReasonResolved or '').strip() != ''}}"
 
       - set:
           error.code: "{{json.event.Disposition}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and (json.event.EventID | int) == 4888 and json.event.Disposition != null}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 4888 and json.event.Disposition != null}}"
+
+      - set:
+          source.port: "{{json.event.IpPort}}"
+        filter: "{{json.event.IpPort not in [null, '-', '0', '']}}"
 
       - set:
           url.domain: "{{json.event.url.split('/') | first}}"
@@ -519,7 +884,7 @@ stages:
       - set:
           event.message: "{{json.event.Message}}"
           # do not include Message containing a json document
-        filter: "{{json.event.Message != null and json.event.Message.strip().startswith('{') == False}}"
+        filter: "{{json.event.Message is string and json.event.Message.strip().startswith('{') == False}}"
 
       - set:
           process.name: "{{json.event.Application.split('\\\\')[-1]}}"
@@ -539,7 +904,7 @@ stages:
             {%- set resolved = (json.event.AccessListResolved or '').strip() -%}
             {%- set accesses = (json.event.Accesses or '').strip() -%}
             {%- set access_list = (json.event.AccessList or '').strip() -%}
-            {%- set message_accesses = (network_object.event.Accesses or '').replace('#NEWLINE#', '\r\n').replace('#NEWLINE2#', '\n') if json.event.Message != null and 'Accesses' in json.event.Message else '' -%}
+            {%- set message_accesses = (network_object.event.Accesses or '').replace('#NEWLINE#', '\r\n').replace('#NEWLINE2#', '\n') if json.event.Message is string and 'Accesses' in json.event.Message else '' -%}
             {{ (resolved if resolved not in ['', '-'] and '%%' not in resolved else '')
                or (accesses if accesses not in ['', '-'] and '%%' not in accesses else '')
                or (access_list if access_list not in ['', '-'] and '%%' not in access_list else '')
@@ -594,7 +959,7 @@ stages:
           action.properties.ConfigurationFile: "{{ json.event.Configuration }}"
 
           action.properties.FileVersion: "{{ json.event.FileVersion }}"
-          action.properties.Product: "{{ json.event.FileVersion }}"
+          action.properties.Product: "{{ json.event.Product }}"
           action.properties.Description: "{{ json.event.Description }}"
 
           action.properties.AttributeSyntaxOID: "{{ json.event.AttributeSyntaxOID }}"
@@ -644,13 +1009,13 @@ stages:
           action.properties.TaskContent: "{{json.event.TaskContent}}"
           action.properties.TaskContentNew_Args: "{{parsed_task_content_xml.result.Task.Actions.Exec.Arguments}}"
           action.properties.TaskContentNew_Command: "{{parsed_task_content_xml.result.Task.Actions.Exec.Command}}"
-        filter: "{{json.event.EventID in [4698]}}"
+        filter: "{{json.event.TaskContent != null or json.event.TaskContentNew != null}}"
 
       # patch 4103
       - set:
           action.properties.HostApplication: "{{ patch_4103.event.HostApplication.replace('#NEWLINE#','\\r\\n').replace('#NEWLINE2#', '\\n')}}"
           action.properties.HostName: "{{ patch_4103.event.HostName.replace('#NEWLINE#','\\r\\n').replace('#NEWLINE2#', '\\n') }}"
-        filter: "{{json.event.ContextInfo != null and json.event.EventID == 4103}}"
+        filter: "{{json.event.ContextInfo != null}}"
 
       # sysmon_15
       - set:
@@ -658,12 +1023,12 @@ stages:
           action.properties.HostUrl: "{{ sysmon_15.event.HostUrl}}"
           action.properties.ReferrerUrl: "{{ sysmon_15.event.ReferrerUrl}}"
           action.properties.ZoneId: "{{ sysmon_15.event.ZoneId}}"
-        filter: "{{parsed_message_kv.result.Contents != null and json.event.EventID == 15 }}"
+        filter: "{{parsed_message_kv.result.Contents != null}}"
 
       - set:
           action.properties.ProxyServer: >
             {% for component in parsed_message_xml.result.AuditBase.ContextComponents.Component   %}{%if "ProxyServer" in component%}{{component["ProxyServer"].strip()}}{% endif %}{% endfor %}
-        filter: "{{json.event.SourceName == 'AD FS Auditing'}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'AD FS Auditing'}}"
 
       - set:
           action.properties.AdditionalActionsID: "{{ json.event.get('Additional Actions ID') }}"
@@ -676,6 +1041,18 @@ stages:
           action.properties.ScriptBlockText: "{{ json.event.ScriptBlockText }}"
           action.properties.ScriptBlockSize: "{{ (json.event.ScriptBlockText | to_hex | length // 2) or None }}"
         filter: "{{ json.event.ScriptBlockText is string }}"
+
+      # Records that are not Windows event-log records (no EventID: NXLog internal, FIM, DNS debug logs):
+      # the process/thread that emitted the log is kept in custom fields, not in process.*
+      - set:
+          action.properties.LoggingProcessId: "{{json.event.ProcessID}}"
+          action.properties.LoggingThreadId: "{{json.event.ThreadID}}"
+        filter: "{{json.event.EventID == null}}"
+
+      # FailoverClustering (e.g. 5159): remote server address as reported by the cluster service
+      - set:
+          action.properties.ServerName: "{{json.event.ServerName}}"
+        filter: "{{json.event.ServerName not in [null, '', '-']}}"
 
   action_target:
     actions:
@@ -739,6 +1116,16 @@ stages:
         filter: "{{json.event.TargetObject != null}}"
 
       - set:
+          registry.path: '{{json.event.ObjectName.replace("\\REGISTRY\\MACHINE", "HKLM").replace("\\REGISTRY\\USER", "HKU")}}'
+          registry.hive: '{{json.event.ObjectName.replace("\\REGISTRY\\MACHINE", "HKLM").replace("\\REGISTRY\\USER", "HKU").split("\\")[0]}}'
+          registry.key: '{{json.event.ObjectName.replace("\\REGISTRY\\MACHINE", "HKLM").replace("\\REGISTRY\\USER", "HKU").split("\\")[1:] | join("\\")}}'
+        filter: '{{(json.event.ObjectType == "Key" or (event_id.event.value | int) == 4657) and json.event.ObjectName is string and json.event.ObjectName.startswith("\\REGISTRY\\")}}'
+
+      - set:
+          registry.value: "{{json.event.ObjectValueName}}"
+        filter: "{{(event_id.event.value | int) == 4657 and json.event.ObjectValueName not in [null, '-', '']}}"
+
+      - set:
           registry.data.type: "STRING"
           registry.data.strings: ["{{json.event.Details | string}}"]
         filter: '{{json.event.Details != null and json.event.Details.startswith("\\")}}'
@@ -783,44 +1170,121 @@ stages:
           process.hash.sha1: "{{parsed_hashes_kv.result.SHA1 or parsed_hashes_kv_2.result.SHA1}}"
           process.hash.md5: "{{parsed_hashes_kv.result.MD5 or parsed_hashes_kv_2.result.MD5}}"
           process.hash.sha256: "{{parsed_hashes_kv.result.SHA256 or parsed_hashes_kv_2.result.SHA256}}"
-        filter: "{{json.event.EventID not in (7, 15, 23, 24, 26) }}"
+        # 6: driver hashes (file.*); 7: DLL hashes (dll.*); 1120: Defender scanned file hashes (file.*)
+        filter: "{{(event_id.event.value | int) not in (6, 7, 15, 23, 24, 26, 1120) }}"
 
   process_ids:
+    description: "process.* describes the process the event is about: event-data PIDs override the NXLog header ProcessID"
     actions:
+      # NXLog header: the process that wrote the event (base value, as in previous versions).
+      # Events that are not Windows event-log records (no EventID, e.g. NXLog internal/FIM/DNS debug logs)
+      # keep the header values in action.properties.LoggingProcessId / action.properties.LoggingThreadId only.
       - set:
           process.pid: "{{json.event.ProcessID}}"
+        filter: "{{json.event.EventID != null}}"
+
+      # On 4688, ProcessId is the creator process (see process.parent.pid below)
+      - set:
+          process.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{(event_id.event.value | int) != 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
-          process.pid: "{{json.event.ProcessId}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and (json.event.EventID | int) in [4625, 4663] and json.event.ProcessID == null and json.event.ProcessId != null and not (json.event.ProcessId | string).lower().startswith('0x')}}"
+          process.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip()}}"
+        filter: "{{(event_id.event.value | int) != 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
+
+      # e.g. 4798/4799: the process that enumerated the group membership
+      - set:
+          process.pid: "{{((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
-          process.pid: "{{json.event.ProcessId | int(base=16)}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and (json.event.EventID | int) in [4625, 4663] and json.event.ProcessID == null and json.event.ProcessId != null and (json.event.ProcessId | string).lower().startswith('0x')}}"
+          process.pid: "{{((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip()}}"
+        filter: "{{((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
+
+      # e.g. scheduled task (4698-4702) and key file (5058) events: the client process
+      - set:
+          process.pid: "{{((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
-          process.pid: "{{parsed_message_kv.result.ProcessId}}"
-        filter: "{{json.event.SourceName ==  'Microsoft-Windows-Sysmon' and json.event.EventID in [1,2,3,5,7,9,11,12,13,14,15,17,18,22,25,26]}}"
+          process.pid: "{{((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip()}}"
+        filter: "{{((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
+
+      # Message-rendered events without the raw ProcessId field (keys may carry trailing spaces or NBSP in French)
+      - set:
+          process.pid: >-
+            {%- for key, value in ((parsed_message_kv.result if (parsed_message_kv is defined and parsed_message_kv.result is mapping) else {}) | dictsort) if (key | string).strip() in ['Process ID', 'ID du processus'] -%}
+            {%- if loop.first -%}
+            {%- set pid = (value | string).strip() -%}
+            {{ ((pid | int(base=16)) if pid.lower().startswith('0x') else (pid if pid.isdigit() else '')) if (pid | int(0, 16)) != 0 else '' }}
+            {%- endif -%}
+            {%- endfor -%}
+        filter: "{{json.event.ProcessId == null and parsed_message_kv is defined and parsed_message_kv.result is mapping}}"
 
       - set:
-          process.pid: "{{json.event.NewProcessId | int(base=16)}}"
-        filter: "{{(json.event.SourceName ==  'Microsoft-Windows-Security-Auditing' and json.event.SourceName != 'null' or json.event.ProcessName != 'null') and json.event.EventID in [4688, 4689] and json.event.NewProcessId != null}}"
+          process.pid: "{{((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip()}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit()}}"
+
+      - set:
+          process.pid: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+
+      - set:
+          process.pid: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip()}}"
+        filter: "{{((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit()}}"
+
+      - set:
+          process.parent.pid: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+
+      - set:
+          process.parent.pid: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip()}}"
+        filter: "{{((json.event.ParentProcessId if json.event.ParentProcessId is not none else '') | string).strip().isdigit()}}"
+
+      - set:
+          process.parent.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(base=16)}}"
+        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+
+      - set:
+          process.parent.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip()}}"
+        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit()}}"
 
       - set:
           process.parent.pid: "{{parsed_message_kv.result.get('Creator Process ID') | int(base=16)}}"
-        filter: "{{(json.event.SourceName ==  'Microsoft-Windows-Security-Auditing' and json.event.SourceName != 'null' or json.event.ProcessName != 'null') and json.event.EventID in [4688, 4689] and parsed_message_kv.result.get('Creator Process ID') != None}}"
+        filter: "{{parsed_message_kv.result.get('Creator Process ID') != None}}"
 
       - set:
-          process.pid: "{{parsed_message_kv.result.SourceProcessId}}"
-        filter: "{{json.event.SourceName ==  'Microsoft-Windows-Sysmon' and json.event.EventID in [8,10]}}"
+          process.pid: "{{((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip()}}"
+        filter: "{{parsed_message_kv is defined and ((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip().isdigit()}}"
+
+      - set:
+          process.pid: "{{((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip()}}"
+        filter: "{{(event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()}}"
+
+      - set:
+          process.thread.id: "{{json.event.ThreadID if (json.event.ThreadID | string).isdigit() else ''}}"
+        filter: "{{json.event.EventID != null}}"
+
+      # The header ThreadID belongs to the header ProcessID: drop it when process.pid comes from the event data
+      - delete:
+          - process.thread.id
+        filter: >-
+          {%- set kv_pid = [] -%}
+          {%- for key, value in ((parsed_message_kv.result if (parsed_message_kv is defined and parsed_message_kv.result is mapping) else {}) | dictsort) if (key | string).strip() in ['Process ID', 'ID du processus'] -%}
+          {%- set pid = (value | string).strip() -%}
+          {%- if (pid.isdigit() or pid.lower().startswith('0x')) and (pid | int(0, 16)) != 0 -%}
+          {%- set _ = kv_pid.append(pid) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ ((event_id.event.value | int) != 4688 and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() or ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() or ((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')) or ((((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() or ((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() or ((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (json.event.ProcessId == null and kv_pid | length > 0) or ((json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit()) or (parsed_message_kv is defined and ((parsed_message_kv.result.SourceProcessId if parsed_message_kv.result.SourceProcessId is not none else '') | string).strip().isdigit()) or ((event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()) }}
+
+      # Sysmon 10 (process access): the thread of the source process
+      - set:
+          process.thread.id: "{{(((json.event.SourceThreadId or parsed_message_kv.result.SourceThreadId) if (json.event.SourceThreadId or parsed_message_kv.result.SourceThreadId) is not none else '') | string).strip() | int}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and (event_id.event.value | int) == 10 and (((json.event.SourceThreadId or parsed_message_kv.result.SourceThreadId) if (json.event.SourceThreadId or parsed_message_kv.result.SourceThreadId) is not none else '') | string).strip().isdigit()}}"
 
       - set:
           process.id: "{{final.process.pid}}"
-          process.thread.id: "{{json.event.ThreadID}}"
-
-      - set:
-          process.pid: "{{parse_event_2500.event.pid}}"
-        filter: "{{json.event.EventID == 2500}}"
 
   set_user:
     actions:
@@ -851,11 +1315,33 @@ stages:
             {% for component in parsed_message_xml.result.AuditBase.ContextComponents.Component   %}{%if "UserAgentString" in component%}{{component["UserAgentString"].strip()}}{% endif %}{% endfor %}
           url.original: >
             {% for component in parsed_message_xml.result.AuditBase.ContextComponents.Component   %}{%if "RelyingParty" in component%}{{component["RelyingParty"]}}{% endif %}{% endfor %}
-        filter: "{{json.event.SourceName == 'AD FS Auditing'}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'AD FS Auditing'}}"
 
       - set:
           user.target.name: "{{parse_member_name.message.member_name}}"
-        filter: "{{json.event.EventID in (4728, 4729)}}" # a member was added/a member was removed
+        filter: "{{(event_id.event.value | int) in [4728, 4729, 4732, 4733, 4746, 4747, 4751, 4752, 4756, 4757, 4761, 4762, 4785, 4786, 4787, 4788]}}" # a member was added/removed
+
+      # TaskScheduler: UserName is the account acting on the task, not the NXLog header account
+      - delete:
+          - user.id
+          - user.domain
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-TaskScheduler' and json.event.UserName is string and json.event.UserName.strip() not in ['', '-']}}"
+
+      - set:
+          user.name: "{{json.event.UserName.strip()}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-TaskScheduler' and json.event.UserName is string and json.event.UserName.strip() not in ['', '-'] and '\\\\' not in json.event.UserName}}"
+
+      - set:
+          user.domain: '{{json.event.UserName.strip().split("\\", 1)[0]}}'
+          user.name: '{{json.event.UserName.strip().split("\\", 1)[1]}}'
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-TaskScheduler' and json.event.UserName is string and json.event.UserName.strip() not in ['', '-'] and '\\\\' in json.event.UserName}}"
+
+      # DCOM 10016: param6/param7/param8 are the domain, name and SID of the requesting user
+      - set:
+          user.domain: "{{json.event.param6 if json.event.param6 not in [null, '-', ''] else ''}}"
+          user.name: "{{json.event.param7 if json.event.param7 not in [null, '-', ''] else ''}}"
+          user.id: "{{json.event.param8 if json.event.param8 not in [null, '-', ''] else ''}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-DistributedCOM' and (event_id.event.value | int) == 10016}}"
 
   action_name:
     actions:
@@ -1345,24 +1831,38 @@ stages:
   process_executable:
     actions:
       - set:
-          process.executable: "{{json.event.NewProcessName }}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and final.event.code in ['4688', '4689']}}"
+          process.executable: "{{json.event.NewProcessName}}"
+        filter: "{{json.event.NewProcessName not in [null, '-', '']}}"
 
       - set:
-          process.executable: "{{json.event.ProcessName if json.event.ProcessName != '-' else ''}}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Security-Auditing' and final.event.code in ['4656', '4657', '4658', '4663', '4670', '4674']}}"
+          process.executable: "{{json.event.SourceImage}}"
+        filter: "{{json.event.SourceImage not in [null, '-', '']}}"
+
+      # process.executable is an absolute path: a bare image name only feeds process.name
+      - set:
+          process.executable: "{{json.event.Application}}"
+        filter: "{{json.event.Application is string and json.event.Application not in ['-', ''] and '\\\\' in json.event.Application}}"
 
       - set:
-          process.executable: "{{json.event.ImageLoaded }}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Sysmon' and final.event.code in ['6']}}"
+          process.name: "{{json.event.Application}}"
+        filter: "{{json.event.Application is string and json.event.Application not in ['-', ''] and '\\\\' not in json.event.Application}}"
 
       - set:
-          process.executable: "{{json.event.SourceImage }}"
-        filter: "{{json.event.SourceName == 'Microsoft-Windows-Sysmon' and final.event.code in ['10', '8']}}"
+          process.executable: "{{json.event.ProcessName}}"
+        filter: "{{json.event.ProcessName is string and json.event.ProcessName not in ['-', ''] and '\\\\' in json.event.ProcessName}}"
 
-      # does the following override the previous fields ?
       - set:
-          process.executable: "{{json.event.ProcessName if json.event.ProcessName != '-' else ''}}"
+          process.name: "{{json.event.ProcessName}}"
+        filter: "{{json.event.ProcessName is string and json.event.ProcessName not in ['-', ''] and '\\\\' not in json.event.ProcessName}}"
+
+      # 4798/4799: the process that enumerated the group membership
+      - set:
+          process.executable: "{{json.event.CallerProcessName}}"
+        filter: "{{(event_id.event.value | int) in [4798, 4799] and json.event.CallerProcessName is string and json.event.CallerProcessName not in ['-', ''] and '\\\\' in json.event.CallerProcessName}}"
+
+      - set:
+          process.name: "{{json.event.CallerProcessName}}"
+        filter: "{{(event_id.event.value | int) in [4798, 4799] and json.event.CallerProcessName is string and json.event.CallerProcessName not in ['-', ''] and '\\\\' not in json.event.CallerProcessName}}"
 
   action_outcome:
     actions:
@@ -1377,16 +1877,24 @@ stages:
     actions:
       - set:
           event.outcome: "success"
-        filter: "{{json.event.EventID | int == 4624}}"
+        filter: "{{(event_id.event.value | int) == 4624}}"
       - set:
           event.outcome: "failure"
-        filter: "{{json.event.EventID | int == 4625}}"
+        filter: "{{(event_id.event.value | int) == 4625}}"
 
   set_ntlm_fields:
     actions:
       - set:
+          action.properties.TargetService: "{{json.event.TargetService}}"
+        filter: "{{json.event.TargetService not in [null, '', '-', 'Null']}}"
+
+      - set:
           source.ip: "{{json.event.ClientIP}}"
         filter: "{{json.event.ClientIP | is_ipaddress}}"
+
+      - set:
+          destination.ip: "{{json.event.TargetIP}}"
+        filter: "{{json.event.TargetIP | is_ipaddress}}"
 
       - set:
           source.domain: "{{json.event.RemoteClientMachine}}"
@@ -1422,12 +1930,19 @@ stages:
   set_source_fields:
     actions:
       - set:
-          source.ip: "{{json.event.SourceIp or json.event.SourceAddress}}"
+          source.ip: "{{json.event.SourceIp if (json.event.SourceIp | is_ipaddress) else json.event.SourceAddress}}"
         filter: "{{json.event.SourceIp | is_ipaddress or json.event.SourceAddress | is_ipaddress}}"
 
+      # Some collectors render addresses as "ip:port" (e.g. FailoverClustering 5159)
       - set:
-          source.ip: "{{json.event.Message.split('Client IP: ')[-1].strip('.')}}"
-        filter: "{{json.event.EventID == 56 and json.event.Message != null }}"
+          source.ip: "{{json.event.SourceAddress.rsplit(':', 1)[0]}}"
+          source.address: "{{json.event.SourceAddress.rsplit(':', 1)[0]}}"
+          source.port: "{{json.event.SourceAddress.rsplit(':', 1)[1]}}"
+        filter: "{{json.event.SourceAddress is string and not (json.event.SourceAddress | is_ipaddress) and ':' in json.event.SourceAddress and json.event.SourceAddress.rsplit(':', 1)[1].isdigit() and (json.event.SourceAddress.rsplit(':', 1)[0] | is_ipaddress)}}"
+
+      - set:
+          source.ip: "{{(json.event.Message.split('Client IP: ')[-1].split() or [''])[0].strip('.')}}"
+        filter: "{{json.event.Message is string and 'Client IP: ' in json.event.Message and (json.event.Message.split('Client IP: ')[-1].split() or [''])[0].strip('.') | is_ipaddress}}"
 
       - set:
           source.ip: "{{source_ip_client_address.event.source_ip}}"
@@ -1440,7 +1955,7 @@ stages:
             {{component["IpAddress"].split(',')[0]}}
             {% endif %}
             {% endfor %}
-        filter: "{{json.event.SourceName == 'AD FS Auditing'}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'AD FS Auditing'}}"
 
       - set:
           source.ip: "{{source_ip_ip_address.event.ip}}"
@@ -1463,14 +1978,29 @@ stages:
         filter: "{{json.event.SourceHostname | is_ipaddress}}"
 
       - set:
-          source.address: "{{json_event.message.SourceAddr.removeprefix('::ffff:')}}"
+          source.address: "{{json.event.SourceAddr.removeprefix('::ffff:')}}"
+        filter: "{{json.event.SourceAddr not in [null, '-', '']}}"
+
+      - set:
+          source.ip: "{{json.event.SourceAddr.removeprefix('::ffff:')}}"
         filter: "{{json.event.SourceAddr | is_ipaddress}}"
+
+      - set:
+          source.domain: "{{json.event.SourceAddr}}"
+        filter: "{{json.event.SourceAddr not in [null, '-', ''] and not (json.event.SourceAddr | is_ipaddress)}}"
 
   set_network_policy_fields:
     actions:
       - set:
           action.properties.ReasonCode: "{{ json.event.ReasonCode or json.event.get('Reason-Code') or parsed_message_kv.result.get('Reason Code') }}"
-        filter: "{{json.event.EventID == 6274}}"
+
+      - set:
+          rule.name: "{{ json.event.NetworkPolicyName }}"
+        filter: "{{ json.event.NetworkPolicyName not in [null, '', '-'] }}"
+
+      - set:
+          event.reason: "{{ json.event.Reason.strip() }}"
+        filter: "{{ (json.event.Reason or '') is string and (json.event.Reason or '').strip() != '' }}"
 
       - set:
           source.ip: "{{ json.event.CallingStationID }}"
