@@ -451,6 +451,13 @@ stages:
           file.directory: '{{final.file.path.split("\\")[:-1] | join("\\")}}'
         filter: "{{json.event.ShareLocalPath not in [null, '-', ''] and json.event.RelativeTargetName not in [null, '-', ''] and final.file.path != null}}"
 
+      # e.g. 5140: network share accessed, without a relative target
+      - set:
+          file.path: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\")}}'
+          file.name: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").split("\\")[-1]}}'
+          file.directory: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").split("\\")[:-1] | join("\\")}}'
+        filter: "{{json.event.ShareLocalPath is string and json.event.ShareLocalPath not in ['-', ''] and json.event.RelativeTargetName in [null, '-', '']}}"
+
   set_network_fields:
     actions:
       # Q12: address of the host that sent the event to the NXLog network input
@@ -485,6 +492,24 @@ stages:
       - set:
           source.domain: "{{json.event.WorkstationName}}"
         filter: "{{json.event.WorkstationName not in [null, '-', ''] and (final.source == null or final.source.domain == null)}}"
+
+      # e.g. 4776 (credential validation): the source workstation
+      - set:
+          source.domain: "{{json.event.Workstation.lstrip('\\\\')}}"
+        filter: "{{json.event.Workstation is string and json.event.Workstation.lstrip('\\\\') not in ['-', ''] and not (json.event.Workstation.lstrip('\\\\') | is_ipaddress) and (final.source == null or final.source.domain == null)}}"
+
+      - set:
+          source.ip: "{{json.event.Workstation.lstrip('\\\\')}}"
+        filter: "{{json.event.Workstation is string and (json.event.Workstation.lstrip('\\\\') | is_ipaddress) and (final.source == null or final.source.ip == null)}}"
+
+      # 4740 (account lockout): TargetDomainName is the caller computer name ("\\name" or "\\ip")
+      - set:
+          source.domain: "{{json.event.TargetDomainName.lstrip('\\\\')}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 4740 and json.event.TargetDomainName is string and json.event.TargetDomainName.lstrip('\\\\') not in ['-', ''] and not (json.event.TargetDomainName.lstrip('\\\\') | is_ipaddress)}}"
+
+      - set:
+          source.ip: "{{json.event.TargetDomainName.lstrip('\\\\')}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 4740 and json.event.TargetDomainName is string and (json.event.TargetDomainName.lstrip('\\\\') | is_ipaddress)}}"
 
   set_process_details:
     actions:
@@ -852,6 +877,11 @@ stages:
           user.target.name: "{{json.event.TargetUserName.split('@', 1) | first}}"
           user.target.domain: "{{json.event.TargetUserName.split('@', 1) | last}}"
         filter: "{{json.event.TargetUserName is string and '@' in json.event.TargetUserName and (event_id.event.value | int) not in [4728, 4729, 4732, 4733, 4746, 4747, 4751, 4752, 4756, 4757, 4761, 4762, 4785, 4786, 4787, 4788] and (event_id.event.value | int) not in [4727, 4730, 4731, 4734, 4735, 4737, 4744, 4745, 4748, 4749, 4750, 4753, 4754, 4755, 4758, 4759, 4760, 4763, 4764, 4799]}}"
+
+      # 4740 (account lockout): TargetDomainName is the caller computer name (see set_source_fields)
+      - delete:
+          - user.target.domain
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Security-Auditing' and (event_id.event.value | int) == 4740}}"
 
       # Sysmon 255 (error report): Description is the error message
       - set:
@@ -1232,6 +1262,11 @@ stages:
             {%- endfor -%}
         filter: "{{json.event.ProcessId == null and parsed_message_kv is defined and parsed_message_kv.result is mapping}}"
 
+      # French Windows Filtering Platform rendering (e.g. 5157 "ID de processus :"), whose keys the KV parser cannot split
+      - set:
+          process.pid: "{{((json.event.Message.split('ID de processus')[1].split(':', 1)[1].split() or [''])[0] if (json.event.Message is string and 'ID de processus' in json.event.Message and ':' in json.event.Message.split('ID de processus')[1]) else '')}}"
+        filter: "{{json.event.ProcessId == null and ((json.event.Message.split('ID de processus')[1].split(':', 1)[1].split() or [''])[0] if (json.event.Message is string and 'ID de processus' in json.event.Message and ':' in json.event.Message.split('ID de processus')[1]) else '').isdigit() and (((json.event.Message.split('ID de processus')[1].split(':', 1)[1].split() or [''])[0] if (json.event.Message is string and 'ID de processus' in json.event.Message and ':' in json.event.Message.split('ID de processus')[1]) else '') | int) != 0}}"
+
       - set:
           process.pid: "{{((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip()}}"
         # Message-rendered Sysmon events: only when no usable (nonzero) top-level ProcessId exists
@@ -1288,7 +1323,7 @@ stages:
           {%- set _ = kv_pid.append(pid) -%}
           {%- endif -%}
           {%- endfor -%}
-          {{ ((event_id.event.value | int) != 4688 and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() or ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() or ((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() or ((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() or ((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (json.event.ProcessId == null and kv_pid | length > 0) or ((json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit() and (((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip() | int) != 0) or (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip().isdigit() and (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip() | int) != 0) or ((event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()) }}
+          {{ ((event_id.event.value | int) != 4688 and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() or ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().isdigit() or ((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.NewProcessId if json.event.NewProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().isdigit() or ((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.CallerProcessId if json.event.CallerProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or ((((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().isdigit() or ((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip().lower().startswith('0x')) and (((json.event.ClientProcessId if json.event.ClientProcessId is not none else '') | string).strip() | int(0, 16)) != 0) or (json.event.ProcessId == null and kv_pid | length > 0) or (json.event.ProcessId == null and ((json.event.Message.split('ID de processus')[1].split(':', 1)[1].split() or [''])[0] if (json.event.Message is string and 'ID de processus' in json.event.Message and ':' in json.event.Message.split('ID de processus')[1]) else '').isdigit() and (((json.event.Message.split('ID de processus')[1].split(':', 1)[1].split() or [''])[0] if (json.event.Message is string and 'ID de processus' in json.event.Message and ':' in json.event.Message.split('ID de processus')[1]) else '') | int) != 0) or ((json.event.SourceName or json.event.Provider) == 'Microsoft-Windows-Sysmon' and parsed_message_kv is defined and ((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip().isdigit() and (((parsed_message_kv.result.ProcessId if parsed_message_kv.result.ProcessId is not none else '') | string).strip() | int) != 0) or (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip().isdigit() and (((json.event.SourceProcessId if json.event.SourceProcessId is not none else (parsed_message_kv.result.SourceProcessId if (parsed_message_kv is defined and parsed_message_kv.result is mapping and parsed_message_kv.result.SourceProcessId is not none) else '')) | string).strip() | int) != 0) or ((event_id.event.value | int) == 2500 and parse_event_2500 is defined and ((parse_event_2500.event.pid if parse_event_2500.event.pid is not none else '') | string).strip().isdigit()) }}
 
       # Sysmon 10 (process access): the thread of the source process
       - set:
@@ -1840,7 +1875,8 @@ stages:
           20001: New hardware is connected to the your computer.
         mapping:
           final.event.code: action.name
-        filter: "{{json.event.Channel in ['Application', 'System', 'Security', 'Microsoft-Windows-PowerShell/Operational', 'Microsoft-Windows-Windows Defender/Operational']}}"
+        # AD FS Auditing events are logged in the Security channel with their own event IDs (e.g. 1102)
+        filter: "{{json.event.Channel in ['Application', 'System', 'Security', 'Microsoft-Windows-PowerShell/Operational', 'Microsoft-Windows-Windows Defender/Operational'] and (json.event.SourceName or json.event.Provider) != 'AD FS Auditing'}}"
 
   process_parent_executable:
     actions:
@@ -1962,6 +1998,16 @@ stages:
       - set:
           source.ip: "{{(json.event.Message.split('Client IP: ')[-1].split() or [''])[0].strip('.')}}"
         filter: "{{json.event.Message is string and 'Client IP: ' in json.event.Message and (json.event.Message.split('Client IP: ')[-1].split() or [''])[0].strip('.') | is_ipaddress}}"
+
+      # French rendering (e.g. AD FS 1102 "IP du client : <ip>")
+      - set:
+          source.ip: "{{(json.event.Message.split('IP du client : ')[-1].split() or [''])[0].strip('.')}}"
+        filter: "{{json.event.Message is string and 'IP du client : ' in json.event.Message and (json.event.Message.split('IP du client : ')[-1].split() or [''])[0].strip('.') | is_ipaddress}}"
+
+      # AD FS REST endpoint requests (e.g. 1102): the requested URI
+      - set:
+          url.original: "{{(json.event.Message.split('URI demandé : ' if 'URI demandé : ' in json.event.Message else 'Requested URI: ')[-1].split() or [''])[0]}}"
+        filter: "{{(json.event.SourceName or json.event.Provider) == 'AD FS Auditing' and json.event.Message is string and ('URI demandé : ' in json.event.Message or 'Requested URI: ' in json.event.Message) and (final.url == null or final.url.original == null)}}"
 
       - set:
           source.ip: "{{source_ip_client_address.event.source_ip}}"
