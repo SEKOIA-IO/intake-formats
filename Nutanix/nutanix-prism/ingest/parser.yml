@@ -157,7 +157,7 @@ pipeline:
 
   - name: parse_sudo
     filter: >
-      {{' : PWD=' in (original.message) and
+      {{'PWD=' in (original.message) and
       ' ; USER=' in (original.message) and
       ' ; COMMAND=' in (original.message)}}
     external:
@@ -165,7 +165,9 @@ pipeline:
       properties:
         input_field: "{{original.message}}"
         output_field: message
-        pattern: "^(?:<\\d+>\\S+\\s+\\S+\\s+%{NOTSPACE:syslog_appname}:\\s+)?%{USERNAME:actor} : PWD=%{DATA:working_directory} ; USER=%{USERNAME:target_user} ; COMMAND=%{GREEDYDATA:command_line}$"
+        pattern: "^(?:<\\d+>\\S+\\s+\\S+\\s+%{NOTSPACE:syslog_appname}:\\s+)?%{USERNAME:actor} : (?:TTY=%{NOTSPACE:tty} ; )?PWD=%{DATA:working_directory} ; USER=%{SUDO_TARGET:target_user} ; COMMAND=%{GREEDYDATA:command_line}$"
+        custom_patterns:
+          SUDO_TARGET: "#\\d+|%{USERNAME}"
 
   - name: set_common
   - name: set_api_audit_fields
@@ -219,9 +221,16 @@ stages:
           event.dataset: "sudo"
           log.syslog.appname: "{{parse_sudo.message.syslog_appname}}"
           user.name: "{{parse_sudo.message.actor}}"
-          user.target.name: "{{parse_sudo.message.target_user}}"
           process.working_directory: "{{parse_sudo.message.working_directory}}"
           process.command_line: "{{parse_sudo.message.command_line}}"
+
+      - set:
+          user.target.name: "{{parse_sudo.message.target_user}}"
+        filter: "{{ not (parse_sudo.message.target_user).startswith('#') }}"
+
+      - set:
+          user.target.id: "{{(parse_sudo.message.target_user)[1:]}}"
+        filter: "{{ (parse_sudo.message.target_user).startswith('#') }}"
 
   set_glog_fields:
     actions:
