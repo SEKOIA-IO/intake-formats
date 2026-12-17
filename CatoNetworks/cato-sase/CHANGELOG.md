@@ -7,18 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 2023-09-12 - 1.0.1
-
-### Changed
-
-- cleanup fields
-
-## 2023-08-30 - 1.0.0
+## [1.0.2] - 2026-12-07
 
 ### Added
 
-- initial version of the format
+- Parse new ECS fields:
+  - `dns.question.name`: map from raw event `dns_query`
+
+## [1.0.1] - 2023-09-12
 
 ### Changed
 
-- add BETA flag
+- Cleanup fields
+
+## [1.0.0] - 2023-08-30
+
+### Added
+
+- Initial version of the format
+
+### Changed
+
+- Add BETA flag

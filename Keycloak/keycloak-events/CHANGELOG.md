@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Map Keycloak event `username` to ECS `user.name`, independently of `userId`.
+- Use `user.name` in login smart descriptions when available.
+
 ### Fixed
 
 - Fix existing ECS fields:
