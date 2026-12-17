@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Parse new ECS fields from `DlpRuleMatch` events:
+  - `email.bcc.address`: parse `ExchangeMetaData.BCC`
+  - `email.cc.address`: parse `ExchangeMetaData.CC`
+  - `email.from.address`: parse `ExchangeMetaData.From`
+  - `email.subject`: parse `ExchangeMetaData.Subject`
+  - `email.to.address`: parse `ExchangeMetaData.To`
+  - `rule.name`: parse the matched DLP rule name from `PolicyDetails`
+  - `rule.ruleset`: parse the matched DLP policy name from `PolicyDetails`
+- Parse new custom fields from `DlpRuleMatch` events:
+  - `office365.audit.endpoint_operation`: parse `EndpointMetaData.EndpointOperation`
+  - `office365.audit.location`: parse the locations where sensitive information was detected
+  - `office365.audit.sensitive_info_type.name`: parse the names of the detected sensitive information types
+- Add smart descriptions for `DlpRuleMatch` events
+
 ## [1.0.6] - 2026-11-03
 
 ### Fixed
