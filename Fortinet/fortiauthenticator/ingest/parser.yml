@@ -1,0 +1,257 @@
+name: fortiauthenticator
+pipeline:
+  # Phase 1: extraction
+  # Prefix keys (always in this order), then a free-text message.
+  - name: parsed_event
+    external:
+      name: grok.match
+      properties:
+        output_field: message
+        pattern: 'category="%{DATA:category}" subcategory="%{DATA:subcategory}" typeid=%{INT:typeid} level="%{DATA:level}" user="%{DATA:user}" nas="%{DATA:nas}" userip="%{DATA:userip}" action="%{DATA:action}" status="%{DATA:status}"\s*%{GREEDYDATA:text}'
+
+  - name: parsed_auth_reason
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: "%{DATA} failed: %{GREEDYDATA:reason}"
+    filter: "{{parsed_event.message.subcategory == 'Authentication' and ' failed: ' in parsed_event.message.text}}"
+
+  - name: parsed_auth_protocol
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: '%{DATA} \(%{AUTH_PROTOCOL:auth_protocol}\) with %{GREEDYDATA}'
+        custom_patterns:
+          AUTH_PROTOCOL: '[\w-]+'
+    filter: "{{parsed_event.message.subcategory == 'Authentication' and ') with ' in parsed_event.message.text}}"
+
+  - name: parsed_sync_done
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: 'Successfully synced \(rule: %{DATA:sync_rule}\) with %{DATA:ldap_server}( \(%{DATA:ldap_host}\))? on %{GREEDYDATA}'
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Successfully synced')}}"
+
+  - name: parsed_sync_start
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: 'Performing remote LDAP user sync \(rule: %{DATA:sync_rule}\) with %{DATA:ldap_server}( \(%{DATA:ldap_host}\))?\.?\s*$'
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Performing remote LDAP user sync')}}"
+
+  - name: parsed_sync_retrieved
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: 'Retrieved %{INT:user_count} user\(s\) from the remote LDAP server "%{DATA:ldap_server}( \(%{DATA:ldap_host}\))?"\. \(sync rule: %{DATA:sync_rule}\)\s*$'
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Retrieved ')}}"
+
+  - name: parsed_sync_modified
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: 'Found %{INT:user_count} modified FTC users for sync \(rule: %{DATA:sync_rule}\) with %{DATA:ldap_server}( \(%{DATA:ldap_host}\))?\.?\s*$'
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Found ')}}"
+
+  - name: parsed_ftm_registration
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: parsed_event.message.text
+        output_field: message
+        pattern: "%{DATA:title}: %{GREEDYDATA:detail}"
+    filter: "{{parsed_event.message.typeid == '30909' and ': ' in parsed_event.message.text}}"
+
+  # Phase 2: common mapping
+  - name: set_common_fields
+
+  # Phase 3: shape-specific mapping
+  - name: set_auth_failed
+    filter: "{{parsed_event.message.subcategory == 'Authentication' and parsed_event.message.status == 'Failed'}}"
+  - name: set_auth_pending
+    filter: "{{parsed_event.message.subcategory == 'Authentication' and parsed_event.message.status == 'Pending'}}"
+  - name: set_auth_success
+    filter: "{{parsed_event.message.subcategory == 'Authentication' and parsed_event.message.status == 'Success'}}"
+  - name: set_ldap_sync_done
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Successfully synced')}}"
+  - name: set_ldap_sync_start
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Performing remote LDAP user sync')}}"
+  - name: set_ldap_sync_retrieved
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Retrieved ')}}"
+  - name: set_ldap_sync_modified
+    filter: "{{parsed_event.message.typeid == '30303' and parsed_event.message.text.startswith('Found ')}}"
+  - name: set_ftm_registration
+    filter: "{{parsed_event.message.typeid == '30909' and ': ' in parsed_event.message.text}}"
+
+stages:
+  set_common_fields:
+    actions:
+      # @timestamp is left to the platform: the only date in the message (LDAP sync events) is the appliance's local time with an unknown offset.
+      - set:
+          observer.vendor: "Fortinet"
+          observer.product: "FortiAuthenticator"
+          observer.type: "iam"
+          event.dataset: "{{parsed_event.message.subcategory}}"
+          event.code: "{{parsed_event.message.typeid}}"
+          log.level: "{{parsed_event.message.level}}"
+
+      - set:
+          event.action: "{{parsed_event.message.action}}"
+        filter: "{{(parsed_event.message.get('action') or '') != ''}}"
+
+      - translate:
+        dictionary:
+          "Success": "success"
+          "Failed": "failure"
+          "Pending": "unknown"
+        mapping:
+          parsed_event.message.status: event.outcome
+
+      # user: "name@domain" or a bare login; empty values produce no field
+      - set:
+          user.name: "{{parsed_event.message.user.split('@')[0]}}"
+          user.domain: "{{parsed_event.message.user.split('@')[-1]}}"
+        filter: "{{(parsed_event.message.get('user') or '') != '' and '@' in parsed_event.message.user}}"
+
+      - set:
+          user.name: "{{parsed_event.message.user}}"
+        filter: "{{(parsed_event.message.get('user') or '') != '' and '@' not in parsed_event.message.user}}"
+
+      - set:
+          source.ip: "{{parsed_event.message.userip}}"
+        filter: "{{(parsed_event.message.get('userip') or '') | is_ipaddress}}"
+
+      - set:
+          fortinet.fortiauthenticator.nas.ip: "{{parsed_event.message.nas}}"
+        filter: "{{(parsed_event.message.get('nas') or '') | is_ipaddress}}"
+
+  set_auth_failed:
+    actions:
+      - set:
+          event.category: ["authentication"]
+          event.type: ["start"]
+
+      - set:
+          event.reason: "{{parsed_auth_reason.message.reason.strip().rstrip('.')}}"
+        filter: "{{' failed: ' in parsed_event.message.text and (parsed_auth_reason.message.get('reason') or '') != ''}}"
+
+      - set:
+          fortinet.fortiauthenticator.auth_protocol: "{{parsed_auth_protocol.message.auth_protocol}}"
+        filter: "{{') with ' in parsed_event.message.text and (parsed_auth_protocol.message.get('auth_protocol') or '') != ''}}"
+
+  set_auth_pending:
+    actions:
+      - set:
+          event.category: ["authentication"]
+          event.type: ["info"]
+
+  set_auth_success:
+    actions:
+      - set:
+          event.category: ["authentication"]
+          event.type: ["start"]
+
+  set_ldap_sync_done:
+    actions:
+      - set:
+          event.category: ["iam"]
+          event.type: ["info"]
+          event.action: "ldap-sync-done"
+          event.outcome: "success"
+          fortinet.fortiauthenticator.sync_rule: "{{parsed_sync_done.message.sync_rule}}"
+          fortinet.fortiauthenticator.ldap_server: "{{parsed_sync_done.message.ldap_server}}"
+
+      - set:
+          destination.ip: "{{parsed_sync_done.message.ldap_host}}"
+        filter: "{{(parsed_sync_done.message.get('ldap_host') or '') | is_ipaddress}}"
+
+      - set:
+          destination.domain: "{{parsed_sync_done.message.ldap_host}}"
+        filter: "{{(parsed_sync_done.message.get('ldap_host') or '') != '' and not ((parsed_sync_done.message.get('ldap_host') or '') | is_ipaddress)}}"
+
+  set_ldap_sync_start:
+    actions:
+      - set:
+          event.category: ["iam"]
+          event.type: ["info"]
+          event.action: "ldap-sync-start"
+          fortinet.fortiauthenticator.sync_rule: "{{parsed_sync_start.message.sync_rule}}"
+          fortinet.fortiauthenticator.ldap_server: "{{parsed_sync_start.message.ldap_server}}"
+
+      - set:
+          destination.ip: "{{parsed_sync_start.message.ldap_host}}"
+        filter: "{{(parsed_sync_start.message.get('ldap_host') or '') | is_ipaddress}}"
+
+      - set:
+          destination.domain: "{{parsed_sync_start.message.ldap_host}}"
+        filter: "{{(parsed_sync_start.message.get('ldap_host') or '') != '' and not ((parsed_sync_start.message.get('ldap_host') or '') | is_ipaddress)}}"
+
+  set_ldap_sync_retrieved:
+    actions:
+      - set:
+          event.category: ["iam"]
+          event.type: ["info"]
+          event.action: "ldap-sync-retrieved-users"
+          fortinet.fortiauthenticator.sync_rule: "{{parsed_sync_retrieved.message.sync_rule}}"
+          fortinet.fortiauthenticator.ldap_server: "{{parsed_sync_retrieved.message.ldap_server}}"
+
+      - set:
+          fortinet.fortiauthenticator.user_count: "{{parsed_sync_retrieved.message.user_count | int}}"
+        filter: "{{(parsed_sync_retrieved.message.get('user_count') or '') != ''}}"
+
+      - set:
+          destination.ip: "{{parsed_sync_retrieved.message.ldap_host}}"
+        filter: "{{(parsed_sync_retrieved.message.get('ldap_host') or '') | is_ipaddress}}"
+
+      - set:
+          destination.domain: "{{parsed_sync_retrieved.message.ldap_host}}"
+        filter: "{{(parsed_sync_retrieved.message.get('ldap_host') or '') != '' and not ((parsed_sync_retrieved.message.get('ldap_host') or '') | is_ipaddress)}}"
+
+  set_ldap_sync_modified:
+    actions:
+      - set:
+          event.category: ["iam"]
+          event.type: ["info"]
+          event.action: "ldap-sync-modified-users"
+          fortinet.fortiauthenticator.sync_rule: "{{parsed_sync_modified.message.sync_rule}}"
+          fortinet.fortiauthenticator.ldap_server: "{{parsed_sync_modified.message.ldap_server}}"
+
+      # user_count may be 0 and must be kept
+      - set:
+          fortinet.fortiauthenticator.user_count: "{{parsed_sync_modified.message.user_count | int}}"
+        filter: "{{(parsed_sync_modified.message.get('user_count') or '') != ''}}"
+
+      - set:
+          destination.ip: "{{parsed_sync_modified.message.ldap_host}}"
+        filter: "{{(parsed_sync_modified.message.get('ldap_host') or '') | is_ipaddress}}"
+
+      - set:
+          destination.domain: "{{parsed_sync_modified.message.ldap_host}}"
+        filter: "{{(parsed_sync_modified.message.get('ldap_host') or '') != '' and not ((parsed_sync_modified.message.get('ldap_host') or '') | is_ipaddress)}}"
+
+  set_ftm_registration:
+    actions:
+      - set:
+          event.category: ["configuration"]
+          event.type: ["info"]
+          event.action: "{{parsed_ftm_registration.message.title.strip() | lower | replace(' ', '-')}}"
+          event.reason: "{{parsed_ftm_registration.message.detail.strip()}}"
