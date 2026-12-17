@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Regression test for consolidated audit events with empty optional start/end timestamps.
+- Parse sudo command records (`actor : PWD=... ; USER=... ; COMMAND=...`) into `user.name`, `user.target.name`, `process.working_directory` and `process.command_line`.
 
 ## 2026-07-08 - 1.0.0
 
