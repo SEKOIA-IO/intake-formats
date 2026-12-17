@@ -48,6 +48,9 @@ pipeline:
   - name: set_application_control_fields
   # Parse malware fields from fixed label names (e.g., Protection Type, Malware Family) while tolerating slot reordering (e.g., cs1Label, cs3Label, cs5Label)
   - name: set_malware_signal_fields_by_label_name
+  # SmartConsole audit logs (e.g., rule changes made by administrators)
+  - name: set_smartconsole_audit_fields
+    filter: "{{checkpoint.message.product == 'SmartConsole' or checkpoint.message.DeviceProduct == 'SmartConsole'}}"
   - name: set_ip
   - name: finalizer
 
@@ -101,6 +104,34 @@ stages:
           event.risk_score: "{{checkpoint.message.get('Confidence')}}"
           threat.software.name: "{{checkpoint.message.get('Malware Family')}}"
         filter: "{{checkpoint.message.DeviceProduct in ['New Anti Virus', 'SmartDefense']}}"
+
+  set_smartconsole_audit_fields:
+    actions:
+      - set:
+          event.action: "{{checkpoint.message.operation}}"
+          user.name: "{{checkpoint.message.administrator}}"
+          checkpoint.audit.object_name: "{{checkpoint.message.objectname}}"
+          checkpoint.audit.object_type: "{{checkpoint.message.objecttype}}"
+          checkpoint.audit.fields_changes: "{{checkpoint.message.fieldschanges}}"
+          checkpoint.audit.logic_changes: "{{checkpoint.message.logic_changes}}"
+
+      # Extract the quoted layer name from the changes summary (e.g., "...'Enable'  Layer Name: 'Example Layer' Policy Names: ...").
+      # The "Layer Name:" label is only matched at the start of the summary or after the double-space entry separator
+      # (last occurrence), so a label quoted inside a changed value (e.g., a comment) is ignored.
+      # The closing quote is the one before "Policy Names:" when present; otherwise the summary must end with the closing quote.
+      - set:
+          checkpoint.audit.layer_name: '{{("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1].split("'' Policy Names:")[0]}}'
+        filter: '{{checkpoint.message.fieldschanges != null
+          and "  Layer Name: ''" in ("  " ~ checkpoint.message.fieldschanges)
+          and "'' Policy Names:" in ("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1]}}'
+
+      - set:
+          checkpoint.audit.layer_name: '{{("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1].rstrip()[:-1]}}'
+        filter: '{{checkpoint.message.fieldschanges != null
+          and "  Layer Name: ''" in ("  " ~ checkpoint.message.fieldschanges)
+          and "'' Policy Names:" not in ("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1]
+          and ("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1].rstrip().endswith("''")
+          and ("  " ~ checkpoint.message.fieldschanges).rsplit("  Layer Name: ''", 1)[1].rstrip() | length > 1}}'
 
   set_ip:
     # dedicated stage to filter IPs value before setting fields
