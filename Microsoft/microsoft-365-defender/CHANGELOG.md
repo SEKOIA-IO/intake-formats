@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.15] - 2026-12-16
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `destination.host.name`: hold the short hostname for `DeviceLogonEvents` events, as it is copied from `host.name`
+  - `host.domain`: map from the labels of raw field `DeviceName` that follow the first one, when there are any
+  - `host.name`: map from the first label of raw field `DeviceName` instead of the full FQDN, so that events match the host assets, which carry the short hostname, and an IP address is kept whole
+
 ## [1.0.14] - 2026-12-04
 
 ### Added
