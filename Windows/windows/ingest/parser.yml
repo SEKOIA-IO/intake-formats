@@ -456,7 +456,18 @@ stages:
           file.path: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\")}}'
           file.name: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").split("\\")[-1]}}'
           file.directory: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").split("\\")[:-1] | join("\\")}}'
-        filter: "{{json.event.ShareLocalPath is string and json.event.ShareLocalPath not in ['-', ''] and json.event.RelativeTargetName in [null, '-', '']}}"
+        filter: '{{json.event.ShareLocalPath is string and json.event.ShareLocalPath not in ["-", ""] and json.event.RelativeTargetName in [null, "-", ""] and not json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").endswith(":")}}'
+
+      # drive-root share (e.g. C$ on \??\C:\): keep the absolute root, no file name
+      - set:
+          file.path: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\")}}\'
+          file.directory: '{{json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\")}}\'
+        filter: '{{json.event.ShareLocalPath is string and json.event.ShareLocalPath not in ["-", ""] and json.event.RelativeTargetName in [null, "-", ""] and json.event.ShareLocalPath.removeprefix("\\??\\").rstrip("\\").endswith(":")}}'
+
+      # a file at the root of a drive has the drive root as directory (C:\, not the drive-relative C:)
+      - set:
+          file.directory: '{{final.file.directory}}\'
+        filter: '{{json.event.ShareLocalPath is string and json.event.ShareLocalPath not in ["-", ""] and final.file.directory is string and final.file.directory.endswith(":")}}'
 
   set_network_fields:
     actions:
@@ -1295,11 +1306,11 @@ stages:
 
       - set:
           process.parent.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(base=16)}}"
-        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x')}}"
+        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().lower().startswith('0x') and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int(0, 16)) != 0}}"
 
       - set:
           process.parent.pid: "{{((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip()}}"
-        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit()}}"
+        filter: "{{(event_id.event.value | int) == 4688 and ((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip().isdigit() and (((json.event.ProcessId if json.event.ProcessId is not none else '') | string).strip() | int) != 0}}"
 
       - set:
           process.parent.pid: "{{parsed_message_kv.result.get('Creator Process ID') | int(base=16)}}"
