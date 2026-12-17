@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-09
+
+### Added
+
+- Parse `ResourceResponse` and `ResourceRequest` as structured objects (`cloudflare.ResourceResponse` and `cloudflare.ResourceRequest`), preserving nesting, arrays and types so each array item stays individually exploitable
+- Add a test for an Audit Logs v2 member update event with multi-item arrays in `ResourceRequest` and `ResourceResponse`
+
 ## [1.1.0] - 2026-11-26
 
 ### Added
