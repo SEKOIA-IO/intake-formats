@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `file.code_signature.status`: map from raw field `SignatureStatus` for Sysmon driver load events (6)
   - `file.code_signature.subject_name`: map from raw field `Signature` for Sysmon driver load events (6)
   - `file.code_signature.valid`: map from raw field `SignatureStatus` (`Valid`) for Sysmon driver load events (6)
-  - `file.directory`: map from share access paths (5145), Windows Defender raw fields `Path` and `Threat resource path`, PowerShell script block raw field `Path` (4104), raw field `KeyFilePath` for key file operation events (5058) and raw field `FileName` for NXLog file integrity events (im_fim)
+  - `file.directory`: map from share access paths (5140, 5145), Windows Defender raw fields `Path` and `Threat resource path`, PowerShell script block raw field `Path` (4104), raw field `KeyFilePath` for key file operation events (5058) and raw field `FileName` for NXLog file integrity events (im_fim)
   - `file.hash.sha1`: map from raw field `Digest` for NXLog file integrity events (im_fim), and from raw field `Hashes` for Sysmon driver load events (6), Sysmon file events (15, 23, 24, 26, 28) and Windows Defender events (1120)
   - `file.hash.sha384`: map from raw field `Digest` for NXLog file integrity events (im_fim)
   - `file.hash.sha512`: map from raw field `Digest` for NXLog file integrity events (im_fim)
@@ -62,11 +62,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `user.target.group.id`: map from raw field `TargetSid` for group membership events
   - `user.target.group.name`: map from raw field `TargetUserName` for group membership events
 - Parse new custom fields:
+  - `action.properties.Archived`: map from raw field `Archived` for Sysmon file delete events (23)
   - `action.properties.DnsOpcode`: map from the raw opcode letter of DNS Server debug log packet lines
+  - `action.properties.FilterOrigin`: map from raw field `FilterOrigin` for Windows Filtering Platform events (e.g. 5157)
+  - `action.properties.FilterRTID`: map from raw field `FilterRTID` for Windows Filtering Platform events (e.g. 5154, 5156, 5157)
+  - `action.properties.IsExecutable`: map from raw field `IsExecutable` for Sysmon file delete events (23, 26)
+  - `action.properties.LayerName`: map from raw field `LayerName` for Windows Filtering Platform events (e.g. 5154, 5156, 5157)
+  - `action.properties.LayerRTID`: map from raw field `LayerRTID` for Windows Filtering Platform events (e.g. 5154, 5156, 5157)
   - `action.properties.LoggingProcessId`: map from the collector header raw field `ProcessID` for records that are not Windows event-log records (e.g. NXLog internal events)
   - `action.properties.LoggingThreadId`: map from the collector header raw field `ThreadID` for records that are not Windows event-log records (e.g. DNS Server debug logs)
+  - `action.properties.LogonGuid`: map from raw field `LogonGuid` for every event carrying it (e.g. 4624, 4648, 4769, Sysmon 1)
+  - `action.properties.PackageName`: map from raw field `PackageName` for credential validation events (4776)
+  - `action.properties.PreviousCreationUtcTime`: map from raw field `PreviousCreationUtcTime` for Sysmon file creation time change events (2)
   - `action.properties.ServerName`: map from raw field `ServerName` for Failover Clustering events (5159)
+  - `action.properties.TargetLogonGuid`: map from raw field `TargetLogonGuid` for explicit credential logon events (4648)
   - `action.properties.TargetService`: map from raw field `TargetService` for NTLM events (4020)
+- Add test fixtures from anonymized customer raw logs retrieved from Grafana, covering event IDs 2, 5, 10, 12, 23, 56, 129, 140, 200, 213, 403, 600, 1001, 1033, 1040, 1102, 1704, 2623, 4017, 4020, 4648, 4672, 4674, 4688, 4689, 4699, 4722, 4724, 4725, 4732, 4733, 4740, 4756, 4771, 4776, 4799, 4985, 5058, 5061, 5140, 5157, 5159, 5379, 5719, 6000, 6013, 7031, 7036, 7040, 10016, 40961, 45058, NXLog file integrity and internal events, and DNS Server debug logs
 
 ### Changed
 
@@ -80,21 +91,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `file.hash.md5`: map from raw field `Digest` for NXLog file integrity events (im_fim), and from raw field `Hashes` for Sysmon driver load events (6) and Windows Defender events (1120)
   - `file.hash.sha256`: map from raw field `Digest` for NXLog file integrity events (im_fim), and from raw field `Hashes` for Sysmon driver load events (6) and Windows Defender events (1120)
   - `file.name`: map from raw field `PipeName` for Sysmon pipe events (17, 18), as in Beats/winlogbeat, and from the same sources as `file.path`
-  - `file.path`: map from Sysmon driver load events (6), share access paths (5145), Windows Defender raw fields `Path` and `Threat resource path`, PowerShell script block raw field `Path` (4104), raw field `KeyFilePath` for key file operation events (5058), NXLog file integrity events (im_fim), and raw field `ObjectName` for every event whose `ObjectType` is `File` or `Process`
+  - `file.path`: map from Sysmon driver load events (6), share access paths (5140, 5145), Windows Defender raw fields `Path` and `Threat resource path`, PowerShell script block raw field `Path` (4104), raw field `KeyFilePath` for key file operation events (5058), NXLog file integrity events (im_fim), and raw field `ObjectName` for every event whose `ObjectType` is `File` or `Process`
   - `file.pe.imphash`: map from raw field `Hashes` for Sysmon driver load events (6)
   - `file.size`: map from raw field `FileSize` for NXLog file integrity events (im_fim)
   - `process.executable`: map from raw fields `NewProcessName` and `SourceImage` for every event carrying them, from raw field `Application` for Windows Filtering Platform events, from raw field `Process Name` for Windows Defender events and from raw field `CallerProcessName` for group and local group enumeration events (4798, 4799)
   - `process.parent.pid`: map from raw fields `Creator Process ID` and `ParentProcessId` for every event carrying them (including scheduled task events 4698-4702), and from raw field `ProcessId` for process creation events (4688), ignoring zero ids
-  - `process.pid`: map from raw fields `ProcessId` (except 4688), `NewProcessId`, `CallerProcessId` (4798, 4799), `ClientProcessId` (4698-4702, 5058, 5379), `Process ID` in raw field `Message`, and Sysmon raw fields `ProcessId`/`SourceProcessId` (top-level raw field first, then raw field `Message`), ignoring zero ids
+  - `process.pid`: map from raw fields `ProcessId` (except 4688), `NewProcessId`, `CallerProcessId` (4798, 4799), `ClientProcessId` (4698-4702, 5058, 5379), `Process ID` in raw field `Message`, `ID de processus` in raw field `Message` for French Windows Filtering Platform events (e.g. 5157), and Sysmon raw fields `ProcessId`/`SourceProcessId` (top-level raw field first, then raw field `Message`), ignoring zero ids
   - `process.thread.id`: map from raw field `SourceThreadId` for Sysmon process access events (10)
   - `registry.hive`: map from raw field `ObjectName` for every event whose `ObjectType` is `Key`
   - `registry.key`: map from raw field `ObjectName` for every event whose `ObjectType` is `Key`
   - `registry.path`: map from raw field `ObjectName` for every event whose `ObjectType` is `Key`, and from raw field `ObjectValueName` for registry value change events (4657)
   - `registry.value`: map from raw field `ObjectValueName` for registry value change events (4657)
   - `rule.name`: map from raw field `NetworkPolicyName` for NPS events
-  - `source.domain`: map from raw field `WorkstationName`
-  - `source.ip`: map from `Client IP:` in raw field `Message` for every event carrying it
+  - `source.domain`: map from raw fields `WorkstationName` and `Workstation` (e.g. 4776), and from raw field `TargetDomainName` (caller computer name) for account lockout events (4740)
+  - `source.ip`: map from `Client IP:`/`IP du client :` in raw field `Message` for every event carrying it, from raw field `Workstation` when it is an IP address, and from raw field `TargetDomainName` (caller computer address) for account lockout events (4740)
   - `source.port`: map from raw field `IpPort`
+  - `url.original`: map from `Requested URI:`/`URI demandé :` in raw field `Message` for AD FS Auditing events (e.g. 1102)
   - `user.domain`: map from raw field `param6` for DCOM events (10016) and from raw field `UserName` for TaskScheduler events
   - `user.id`: map from raw field `param8` for DCOM events (10016)
   - `user.name`: map from raw field `param7` for DCOM events (10016) and from raw field `UserName` for TaskScheduler events
@@ -117,6 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix existing ECS fields:
   - `action.id`: map from raw field `EventID` sent as an object (`content`, `Qualifiers`) by XML-rendered collectors (previously a `Cannot set field 'action.id'` warning)
+  - `action.name`: stop naming AD FS Auditing events after the Security events sharing their event ID (e.g. AD FS 1102 named `The audit log was cleared`)
   - `action.record_id`: map from raw field `EventRecordID` for XML-rendered collectors
   - `destination.address`: map from raw field `DestAddress` when given as `ip:port` (e.g. FailoverClustering 5159), instead of producing a warning
   - `destination.ip`: map from raw field `DestAddress` when given as `ip:port` (e.g. FailoverClustering 5159), instead of producing a warning
@@ -139,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `source.ip`: map from raw field `SourceAddress` when given as `ip:port`, instead of producing a warning; map from `Client IP:` in raw field `Message` only when the extracted value is an IP address (previously a warning on event 56 from many providers)
   - `source.port`: map from raw field `SourceAddress` when given as `ip:port`, instead of producing a warning
   - `@timestamp`: map from raw field `TimeCreated` when raw field `UtcTime` is missing (XML-rendered collectors)
-  - `user.target.domain`: stop mapping the group (raw field `TargetDomainName`) for group membership and group management events, now in `user.target.group.domain`/`group.domain`
+  - `user.target.domain`: stop mapping the group (raw field `TargetDomainName`) for group membership and group management events, now in `user.target.group.domain`/`group.domain`; stop mapping raw field `TargetDomainName` for account lockout events (4740), where it is the caller computer name, now in `source.domain`/`source.ip`
   - `user.target.name`: stop mapping the group (raw field `TargetUserName`) for group membership and group management events, now in `user.target.group.name`/`group.name`
 - Fix existing custom fields:
   - `action.properties.Product`: map from raw field `Product` instead of `FileVersion`
