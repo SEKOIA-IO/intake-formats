@@ -155,6 +155,18 @@ pipeline:
         input_field: "{{parse_network_kv.message.MAC}}"
         pattern: "%{MAC:src_mac}:%{MAC:dst_mac}:%{DATA}"
 
+  - name: parse_sudo
+    filter: >
+      {{' : PWD=' in (original.message) and
+      ' ; USER=' in (original.message) and
+      ' ; COMMAND=' in (original.message)}}
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        output_field: message
+        pattern: "^(?:<\\d+>\\S+\\s+\\S+\\s+%{NOTSPACE:syslog_appname}:\\s+)?%{USERNAME:actor} : PWD=%{DATA:working_directory} ; USER=%{USERNAME:target_user} ; COMMAND=%{GREEDYDATA:command_line}$"
+
   - name: set_common
   - name: set_api_audit_fields
     filter: "{{ parse_api_date.datetime | length > 0 }}"
@@ -168,6 +180,8 @@ pipeline:
     filter: "{{ parse_network_header.message.rule_name | length > 0 and 'policy' in parse_network_header.message.rule_name | lower }}"
   - name: set_iptables_events
     filter: "{{ parse_network_header.message.IPTABLES | length > 0}}"
+  - name: set_sudo_fields
+    filter: "{{ parse_sudo.message.command_line | length > 0 }}"
 
 stages:
   set_common:
@@ -195,6 +209,19 @@ stages:
           entity.id: "{{parse_api_kv.message.entityUuid or parse_api_fields_fallback.message.entityUuid}}"
           nutanix.prism.api_version: "{{parse_api_kv.message.NutanixApiVersion or parse_api_fields_fallback.message.NutanixApiVersion}}"
           nutanix.prism.client_type: "{{parse_api_kv.message.clientType or parse_api_fields_fallback.message.clientType}}"
+
+  set_sudo_fields:
+    actions:
+      - set:
+          event.category: ["process"]
+          event.type: ["start"]
+          event.action: "sudo"
+          event.dataset: "sudo"
+          log.syslog.appname: "{{parse_sudo.message.syslog_appname}}"
+          user.name: "{{parse_sudo.message.actor}}"
+          user.target.name: "{{parse_sudo.message.target_user}}"
+          process.working_directory: "{{parse_sudo.message.working_directory}}"
+          process.command_line: "{{parse_sudo.message.command_line}}"
 
   set_glog_fields:
     actions:
