@@ -74,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `action.properties.LogonGuid`: map from raw field `LogonGuid` for every event carrying it (e.g. 4624, 4648, 4769, Sysmon 1)
   - `action.properties.PackageName`: map from raw field `PackageName` for credential validation events (4776)
   - `action.properties.PreviousCreationUtcTime`: map from raw field `PreviousCreationUtcTime` for Sysmon file creation time change events (2)
+  - `action.properties.PrimaryGroupId`: map from raw field `PrimaryGroupId` for every event carrying it (e.g. 4720, 4738), unset when the raw value is empty or `-`
+  - `action.properties.SecuritySettings`: map from raw field `SecuritySettings` for every event carrying it (e.g. 4882), keeping newlines, tabs and backslashes
   - `action.properties.ServerName`: map from raw field `ServerName` for Failover Clustering events (5159)
   - `action.properties.TargetLogonGuid`: map from raw field `TargetLogonGuid` for explicit credential logon events (4648)
   - `action.properties.TargetService`: map from raw field `TargetService` for NTLM events (4020)
