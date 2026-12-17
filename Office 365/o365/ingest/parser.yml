@@ -92,6 +92,8 @@ pipeline:
     filter: "{{json_event.message.RecordType == 43}}"
   - name: parse_sharepoint_search
     filter: "{{json_event.message.RecordType == 102}}"
+  - name: set_dlp_rule_match_fields
+    filter: "{{json_event.message.Operation == 'DlpRuleMatch' and json_event.message.get('PolicyDetails', []) | length > 0}}"
 
 stages:
   set_common_fields:
@@ -1340,3 +1342,61 @@ stages:
     actions:
       - set:
           office365.audit.search_query: "{{json_event.message.QueryText}}"
+
+  set_dlp_rule_match_fields:
+    actions:
+      - set:
+          rule.ruleset: "{{json_event.message.PolicyDetails[0].PolicyName}}"
+          rule.name: "{{(json_event.message.PolicyDetails[0].get('Rules') or [{}])[0].get('RuleName')}}"
+          office365.audit.endpoint_operation: "{{json_event.message.get('EndpointMetaData', {}).get('EndpointOperation')}}"
+
+      - set:
+          office365.audit.sensitive_info_type.name: >
+            {%- set names = [] -%}
+            {%- for sit in json_event.message.get("EndpointMetaData", {}).get("SensitiveInfoTypeData") or [] -%}
+              {%- if sit.get("SensitiveInfoTypeName") -%}
+                {%- set _ = names.append(sit.SensitiveInfoTypeName) -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for policy in json_event.message.PolicyDetails -%}
+              {%- for rule in policy.get("Rules") or [] -%}
+                {%- for sit in (rule.get("ConditionsMatched") or {}).get("SensitiveInformation") or [] -%}
+                  {%- if sit.get("SensitiveInformationTypeName") -%}
+                    {%- set _ = names.append(sit.SensitiveInformationTypeName) -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {%- if names | length > 0 -%}{{ names | unique | list }}{%- endif -%}
+          office365.audit.location: >
+            {%- set locations = [] -%}
+            {%- for policy in json_event.message.PolicyDetails -%}
+              {%- for rule in policy.get("Rules") or [] -%}
+                {%- for sit in (rule.get("ConditionsMatched") or {}).get("SensitiveInformation") or [] -%}
+                  {%- if sit.get("Location") -%}
+                    {%- set _ = locations.append(sit.Location) -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {%- if locations | length > 0 -%}{{ locations | unique | list }}{%- endif -%}
+
+      - set:
+          email.subject: "{{json_event.message.ExchangeMetaData.Subject}}"
+        filter: '{{json_event.message.get("ExchangeMetaData", {}).get("Subject") not in [None, ""]}}'
+
+      - set:
+          email.from.address: '["{{json_event.message.ExchangeMetaData.From}}"]'
+        filter: '{{json_event.message.get("ExchangeMetaData", {}).get("From") not in [None, ""]}}'
+
+      - set:
+          email.to.address: "{{json_event.message.ExchangeMetaData.To}}"
+        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("To") or []) | length > 0}}'
+
+      - set:
+          email.cc.address: "{{json_event.message.ExchangeMetaData.CC}}"
+        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("CC") or []) | length > 0}}'
+
+      - set:
+          email.bcc.address: "{{json_event.message.ExchangeMetaData.BCC}}"
+        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("BCC") or []) | length > 0}}'
