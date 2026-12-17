@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-07
+
+### Added
+
+- Set the host IP from the internal IP when the request comes from an `Anyconnect Roaming Client`
+  - ECS fields: `host.ip`
+- Add a smart description including the host name of the roaming client
+
 ## [1.0.1] - 2026-11-26
 
 ### Added
