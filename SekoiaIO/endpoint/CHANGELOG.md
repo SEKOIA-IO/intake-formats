@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Clarify the `Windows event logs` and `WMI Objects` data source descriptions
+
 ## [1.0.3] - 2026-11-16
 
 ### Added
