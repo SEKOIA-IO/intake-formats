@@ -79,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `action.properties.ServerName`: map from raw field `ServerName` for Failover Clustering events (5159)
   - `action.properties.TargetLogonGuid`: map from raw field `TargetLogonGuid` for explicit credential logon events (4648)
   - `action.properties.TargetService`: map from raw field `TargetService` for NTLM events (4020)
-- Add test fixtures from anonymized customer raw logs retrieved from Grafana, covering event IDs 2, 5, 10, 12, 23, 56, 129, 140, 200, 213, 403, 600, 1001, 1033, 1040, 1102, 1704, 2623, 4017, 4020, 4648, 4672, 4674, 4689, 4699, 4722, 4724, 4725, 4732, 4733, 4740, 4756, 4771, 4776, 4799, 4985, 5058, 5061, 5140, 5157, 5159, 5379, 5719, 6000, 6013, 7031, 7036, 7040, 10016, 40961, 45058, NXLog file integrity and internal events, and DNS Server debug logs
+- Add test fixtures covering event IDs 2, 5, 10, 12, 23, 56, 129, 140, 200, 213, 403, 600, 1001, 1033, 1040, 1102, 1704, 2623, 4017, 4020, 4648, 4672, 4674, 4688, 4689, 4699, 4722, 4724, 4725, 4732, 4733, 4738, 4740, 4756, 4771, 4776, 4799, 4882, 4985, 5058, 5061, 5140, 5157, 5159, 5379, 5719, 6000, 6013, 7031, 7036, 7040, 10016, 40961, 45058, NXLog file integrity and internal events, and DNS Server debug logs
 
 ### Changed
 
