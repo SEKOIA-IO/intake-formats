@@ -1,8 +1,19 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 ## [Unreleased]
 
-## 2026-11-25
+## [1.5.1] - 2026-12-14
+
+### Fixed
+
+- Fix JSON test fixtures: align `expected.message` with the input log in `forum_topic_translated.json`
+
+## [1.5.0] - 2026-11-25
 
 ### Added
 
@@ -19,19 +30,19 @@
 
 - Exposed services: read the host name, IP address, service, product, ASN, organization and country Flare sends. `destination.address` is now the IP address; the host name is in `host.name`
 
-## 2026-11-24
+## [1.4.1] - 2026-11-24
 
 ### Changed
 
 - Read a missing field like a `null` one, so that events keep the same parsing when the connector stops sending the fields set to `null`
 
-## 2026-11-18
+## [1.4.0] - 2026-11-18
 
 ### Added
 
 - Add `flare.events.truncated_fields`: the fields the connector cut to fit the intake size limit (from 0.6.7)
 
-## 2026-11-17
+## [1.3.0] - 2026-11-17
 
 ### Changed
 
@@ -41,7 +52,7 @@
 
 - Parse the item's own date in `flare.events.created_at`
 
-## 2026-11-02
+## [1.2.0] - 2026-11-02
 
 ### Added
 
@@ -65,7 +76,7 @@
 - Add smart descriptions for stolen credit card events
 - Add a generic fallback smart description for events without a title (for example leaked credentials, or stealer logs without host details)
 
-## 2026-08-03
+## [1.1.0] - 2026-08-03
 
 ### Added
 
@@ -74,7 +85,7 @@
     - leaked credentials with exposed passwords
     - stealer-log malware infection
 
-## 2026-06-08
+## [1.0.0] - 2026-06-08
 
 - Create initial Flare Events intake format.
 - Add parser for common Flare envelope and major event subtypes.

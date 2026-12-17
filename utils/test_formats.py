@@ -82,9 +82,6 @@ def test_intakes_produce_expected_messages(request, manager, intakes_root, test_
     # Make tests simpler to write by removing some default values
     merge_dict(testcase["expected"], constant_fields)
 
-    # Ignore the message field
-    testcase["expected"]["message"] = parsed["message"]
-
     # Ignore the parsing_duration_ms which has never the same value
     pop_field(parsed, "sekoiaio.intake.parsing_duration_ms")
 
