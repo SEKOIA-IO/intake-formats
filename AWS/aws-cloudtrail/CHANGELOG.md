@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 2026-12-09
+
+### Added
+
+- Parse `requestParameters` and `responseElements` as structured objects:
+    - aws.cloudtrail.request_parameters
+    - aws.cloudtrail.response_elements
+- The flattened versions (`aws.cloudtrail.flattened.*`) are kept for backward compatibility
+
 ## 2026-08-05
 
 ### Added
