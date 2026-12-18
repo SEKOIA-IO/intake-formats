@@ -93,7 +93,7 @@ pipeline:
   - name: parse_sharepoint_search
     filter: "{{json_event.message.RecordType == 102}}"
   - name: set_dlp_rule_match_fields
-    filter: "{{json_event.message.Operation == 'DlpRuleMatch' and json_event.message.get('PolicyDetails', []) | length > 0}}"
+    filter: "{{json_event.message.Operation == 'DlpRuleMatch' and (json_event.message.PolicyDetails or []) | length > 0}}"
 
 stages:
   set_common_fields:
@@ -1346,14 +1346,30 @@ stages:
   set_dlp_rule_match_fields:
     actions:
       - set:
-          rule.ruleset: "{{json_event.message.PolicyDetails[0].PolicyName}}"
-          rule.name: "{{(json_event.message.PolicyDetails[0].get('Rules') or [{}])[0].get('RuleName')}}"
-          office365.audit.endpoint_operation: "{{json_event.message.get('EndpointMetaData', {}).get('EndpointOperation')}}"
+          office365.audit.endpoint_operation: "{{(json_event.message.EndpointMetaData or {}).get('EndpointOperation')}}"
+          rule.ruleset: >
+            {%- set policies = [] -%}
+            {%- for policy in json_event.message.PolicyDetails -%}
+              {%- if policy.get("PolicyName") -%}
+                {%- set _ = policies.append(policy.PolicyName) -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if policies | length > 0 -%}{{ policies | unique | list }}{%- endif -%}
+          rule.name: >
+            {%- set rules = [] -%}
+            {%- for policy in json_event.message.PolicyDetails -%}
+              {%- for rule in policy.get("Rules") or [] -%}
+                {%- if rule.get("RuleName") -%}
+                  {%- set _ = rules.append(rule.RuleName) -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {%- if rules | length > 0 -%}{{ rules | unique | list }}{%- endif -%}
 
       - set:
           office365.audit.sensitive_info_type.name: >
             {%- set names = [] -%}
-            {%- for sit in json_event.message.get("EndpointMetaData", {}).get("SensitiveInfoTypeData") or [] -%}
+            {%- for sit in (json_event.message.EndpointMetaData or {}).get("SensitiveInfoTypeData") or [] -%}
               {%- if sit.get("SensitiveInfoTypeName") -%}
                 {%- set _ = names.append(sit.SensitiveInfoTypeName) -%}
               {%- endif -%}
@@ -1383,20 +1399,20 @@ stages:
 
       - set:
           email.subject: "{{json_event.message.ExchangeMetaData.Subject}}"
-        filter: '{{json_event.message.get("ExchangeMetaData", {}).get("Subject") not in [None, ""]}}'
+        filter: '{{(json_event.message.ExchangeMetaData or {}).get("Subject") not in [None, ""]}}'
 
       - set:
-          email.from.address: '["{{json_event.message.ExchangeMetaData.From}}"]'
-        filter: '{{json_event.message.get("ExchangeMetaData", {}).get("From") not in [None, ""]}}'
+          email.from.address: "{{[json_event.message.ExchangeMetaData.From]}}"
+        filter: '{{(json_event.message.ExchangeMetaData or {}).get("From") not in [None, ""]}}'
 
       - set:
           email.to.address: "{{json_event.message.ExchangeMetaData.To}}"
-        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("To") or []) | length > 0}}'
+        filter: '{{((json_event.message.ExchangeMetaData or {}).get("To") or []) | length > 0}}'
 
       - set:
           email.cc.address: "{{json_event.message.ExchangeMetaData.CC}}"
-        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("CC") or []) | length > 0}}'
+        filter: '{{((json_event.message.ExchangeMetaData or {}).get("CC") or []) | length > 0}}'
 
       - set:
           email.bcc.address: "{{json_event.message.ExchangeMetaData.BCC}}"
-        filter: '{{(json_event.message.get("ExchangeMetaData", {}).get("BCC") or []) | length > 0}}'
+        filter: '{{((json_event.message.ExchangeMetaData or {}).get("BCC") or []) | length > 0}}'
