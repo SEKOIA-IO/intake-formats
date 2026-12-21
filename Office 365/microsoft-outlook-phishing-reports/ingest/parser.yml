@@ -7,6 +7,8 @@ pipeline:
   - name: set_report
   - name: set_original
     filter: "{{json_event.message.schema_version == 2 and json_event.message.eml_parsed_data | length == 1}}"
+  - name: multiple_originals
+    filter: "{{json_event.message.schema_version == 2 and json_event.message.eml_parsed_data | length > 1}}"
   - name: unsupported_schema
     filter: "{{json_event.message.schema_version != 2}}"
 stages:
@@ -31,8 +33,6 @@ stages:
           microsoft_outlook.report.subject: "{{json_event.message.subject}}"
           user.email: "{{json_event.message.from_address}}"
           user.full_name: "{{json_event.message.from_name}}"
-          microsoft_outlook.report.reporter.address: "{{json_event.message.from_address}}"
-          microsoft_outlook.report.reporter.name: "{{json_event.message.from_name}}"
           microsoft_outlook.report.internet_message_id: "{{json_event.message.internet_message_id}}"
           microsoft_outlook.report.parent_folder_id: "{{json_event.message.parent_folder_id}}"
           microsoft_outlook.report.received_datetime: "{{json_event.message.received_datetime}}"
@@ -46,15 +46,15 @@ stages:
     actions:
       - set:
           email.subject: "{{json_event.message.eml_parsed_data[0].subject}}"
-          email.message_id: "{{json_event.message.eml_parsed_data[0].get('message_id', '').strip().strip('<>')}}"
+          email.message_id: "{{json_event.message.eml_parsed_data[0].get('message_id') | default('', true) | trim | trim('<>') | trim}}"
           email.content_type: "{{json_event.message.eml_parsed_data[0].content_type}}"
           email.origination_timestamp: "{{json_event.message.eml_parsed_data[0].origination_timestamp}}"
           email.attachments: "{{json_event.message.eml_parsed_data[0].attachment_files}}"
+          file.name: "{{json_event.message.eml_parsed_data[0].source_attachment}}"
           file.hash.sha256: "{{json_event.message.eml_parsed_data[0].source_sha256}}"
           microsoft_outlook.original.source_graph_attachment_type: "{{json_event.message.eml_parsed_data[0].source_graph_attachment_type}}"
           microsoft_outlook.original.source_detected_format: "{{json_event.message.eml_parsed_data[0].source_detected_format}}"
           microsoft_outlook.original.source_attachment_id: "{{json_event.message.eml_parsed_data[0].source_attachment_id}}"
-          microsoft_outlook.original.source_attachment_name: "{{json_event.message.eml_parsed_data[0].source_attachment}}"
           microsoft_outlook.original.from: "{{json_event.message.eml_parsed_data[0].from}}"
           microsoft_outlook.original.date: "{{json_event.message.eml_parsed_data[0].date}}"
           microsoft_outlook.original.received_headers: "{{json_event.message.eml_parsed_data[0].received_headers}}"
@@ -83,8 +83,14 @@ stages:
           url.original: "{{json_event.message.eml_parsed_data[0].destination_urls[0]}}"
         filter: "{{json_event.message.eml_parsed_data[0].destination_urls | length > 0}}"
       - set:
-          microsoft_outlook.original.x_originating_ip: "{{json_event.message.eml_parsed_data[0].x_originating_ip}}"
+          microsoft_outlook.original.x_originating_ip: "{{json_event.message.eml_parsed_data[0].x_originating_ip.strip().strip('[]')}}"
         filter: "{{json_event.message.eml_parsed_data[0].get('x_originating_ip', '') | length > 0}}"
+  multiple_originals:
+    actions:
+      - set:
+          error.code: multiple_originals
+          error.message: Expected one original email per event.
+          microsoft_outlook.extraction.status: failed
   unsupported_schema:
     actions:
       - set:

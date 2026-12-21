@@ -9,4 +9,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add the Microsoft 365 User-Reported Emails intake format to normalize reported messages and their extraction status.
+- Add the Microsoft 365 User-Reported Emails intake format and the Reported Email Requires Investigation detection rule.
