@@ -33,7 +33,7 @@ pipeline:
   # - after a lost header (e.g., `CEF:0dst=...`)
   # - after a partial header (e.g., `Point|Drop|ftp|Unknown|act=Drop ...`)
   # - without any header (e.g., `version=5 dst=... src=...`), possibly starting with the end of a value (e.g., `Security layer_uuid=...`)
-  # The extension starts at the first `key=` token, keys with a trailing colon (e.g., `scheme:=IKE`) are accepted
+  # The extension starts at the first `key=` token, keys with a leading underscore (e.g., `_tenant_id`) or a trailing colon (e.g., `scheme:=IKE`) are accepted
   - name: checkpoint
     filter:
       '{{(original.message.startswith(''CEF'') == False or (original.message.startswith(''CEF:0'') and ''|'' not in original.message.split(''='')[0]))
@@ -42,7 +42,7 @@ pipeline:
       and original.message.startswith(''"'') == False
       and '' 0|Check Point|'' not in original.message
       and ''='' in original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:]
-      and original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:][([original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:].split(''='')[0].rfind('' ''), original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:].split(''='')[0].rfind(''|'')] | max) + 1:].split(''='')[0] | re_match(''^[A-Za-z][A-Za-z0-9_-]*:?$'')}}'
+      and original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:][([original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:].split(''='')[0].rfind('' ''), original.message.split(''#012CEF:'')[0][5 if original.message.startswith(''CEF:0'') else 0:].split(''='')[0].rfind(''|'')] | max) + 1:].split(''='')[0] | re_match(''^[A-Za-z_][A-Za-z0-9_-]*:?$'')}}'
     external:
       name: cef.parse-cef
       properties:
@@ -91,19 +91,22 @@ pipeline:
 
   # Event time:
   # - Spark Management: `time` in UTC (e.g., `time=2026-12-15 11:46:15`), since `rt` is the later reception time
-  # - otherwise: epoch in milliseconds (`rt`, CEF), complete values only since truncated messages may cut it, or epoch in seconds (`time`, syslog)
+  # - Infinity Portal: `createdAt` (e.g., `createdAt=2026-11-27T17:59:07.700Z`), since `rt` is the later reception time
+  # - otherwise, or when these values are invalid: epoch in milliseconds (`rt`, CEF), complete values only since truncated messages may cut it, or epoch in seconds (`time`, syslog)
   - name: parsed_date
     filter:
-      "{{(checkpoint.message.DeviceProduct == 'Spark Management' and checkpoint.message.time != null)
+      "{{(checkpoint.message.DeviceProduct == 'Spark Management' and (checkpoint.message.time | string | re_match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$')))
+      or (checkpoint.message.DeviceProduct == 'Infinity Portal' and (checkpoint.message.createdAt | string | re_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$')))
       or ((checkpoint.message.rt | string).isdigit() and (checkpoint.message.rt | string | length) == 13)
       or (checkpoint.message.time != null and (checkpoint.message.time | string).isdigit())}}"
     external:
       name: date.parse
       properties:
         input_field:
-          "{{checkpoint.message.time if (checkpoint.message.DeviceProduct == 'Spark Management' and checkpoint.message.time != null)
+          "{{checkpoint.message.time if (checkpoint.message.DeviceProduct == 'Spark Management' and (checkpoint.message.time | string | re_match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$')))
+          else (checkpoint.message.createdAt if (checkpoint.message.DeviceProduct == 'Infinity Portal' and (checkpoint.message.createdAt | string | re_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$')))
           else (checkpoint.message.rt if ((checkpoint.message.rt | string).isdigit() and (checkpoint.message.rt | string | length) == 13)
-          else checkpoint.message.time)}}"
+          else checkpoint.message.time))}}"
         output_field: date
 
   - name: main_stage
@@ -123,6 +126,7 @@ stages:
           observer.product: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
           action.properties.product: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
           action.properties.observer_type: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
+          observer.vendor: "Check Point"
         filter: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|') | length > 3}}"
       # The event class ID is an action only for some products (e.g., `Drop` for VPN-1 & FireWall-1, an UUID for Spark Management)
       - set:
@@ -185,6 +189,14 @@ stages:
           checkpoint.threat_prevention_rule_id: "{{checkpoint.message.get('Threat Prevention Rule ID')}}"
           event.reason: "{{checkpoint.message.get('Malware Action') or checkpoint.message.get('Attack Information')}}"
           threat.software.name: "{{checkpoint.message.get('Malware Family')}}"
+
+      # The `Protection Name` label may be lost when its slot is reused by a later label (e.g., `cs4Label=Protection Name cs4=... cs4Label=Threat Prevention Rule ID cs4=...`),
+      # the CEF header `Name` holds the protection name of threat prevention events
+      - set:
+          checkpoint.protection_name: "{{checkpoint.message.Name}}"
+        filter: "{{not checkpoint.message.get('Protection Name')
+          and checkpoint.message.get('Protection Type')
+          and checkpoint.message.Name not in [null, '', 'Log']}}"
 
       # Truncated messages may append the next key to the value (e.g., `flexNumber1=0 flex`)
       - set:
@@ -329,7 +341,6 @@ stages:
           network.protocol: "{{checkpoint.message.app | lower}}"
           network.transport: "{{checkpoint.message.proto | lower}}"
           observer.product: "{{checkpoint.message.DeviceProduct or checkpoint.message.product}}"
-          observer.vendor: "Check Point"
           observer.egress.zone: "{{checkpoint.message.outzone}}"
           observer.ingress.interface.name: "{{checkpoint.message.ifname}}"
           observer.ingress.zone: "{{checkpoint.message.inzone}}"
@@ -345,6 +356,11 @@ stages:
           tls.client.server_name: "{{checkpoint.message.sni}}"
           user_agent.original: "{{checkpoint.message.user_agent}}"
           checkpoint.firewall.tcp_flags: "{{checkpoint.message.get('TCP Flags')}}"
+
+      # Vendor of the records recognized by a parser (see `set_truncated_cef_header_fields` for truncated headers)
+      - set:
+          observer.vendor: "Check Point"
+        filter: "{{checkpoint.message is defined and checkpoint.message != null and checkpoint.message | length > 0}}"
 
       # Requested URL, domain-only values (e.g., DNS reputation `request=domain.example`) are ignored:
       # - absolute URLs set both fields
@@ -461,10 +477,10 @@ stages:
           "{{(checkpoint.message.outcome or checkpoint.message.audit_status or checkpoint.message.status) != null
           and ((checkpoint.message.outcome or checkpoint.message.audit_status or checkpoint.message.status) | string | lower | trim) in ['success', 'succeeded']}}"
 
-      # Failed logins without outcome field (e.g., Identity Awareness `act=Failed Log In`, or `action=Failed Log In`)
+      # Failed logins without outcome field (e.g., Identity Awareness `act=Failed Log In`, `action=Failed Log In` or a truncated header with the `Failed Log In` event class ID)
       - set:
           action.outcome: failure
-        filter: "{{not (final.action and final.action.outcome) and ((checkpoint.message.act or checkpoint.message.action) | string | lower | trim) == 'failed log in'}}"
+        filter: "{{not (final.action and final.action.outcome) and final.action and final.action.name == 'failed log in'}}"
 
       - set:
           observer.ip: "{{checkpoint.message.origin}}"
