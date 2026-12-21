@@ -4,17 +4,17 @@ pipeline:
   # CEF and CEF-headless messages with a complete header (7 pipe-separated header fields) and a non-empty extension.
   # - only the first message is kept when several messages are concatenated with the escaped syslog newline (`#012CEF:`), other `#012` sequences are kept
   # - the CEF version is normalized to `0` (e.g., `CEF:1.0|`, `CEF:11|`) since only this version is supported by the CEF stage
-  # - the duplicated pipe in `CEF:0||Check Point` is removed
+  # - the duplicated pipe before the vendor (e.g., `CEF:0||Check Point`) is removed, whatever the CEF version
   # - the trailing colon of some keys is removed (e.g., `scheme:=IKE`, `methods:=ESP: AES-256 + SHA256`), otherwise the value is appended to the previous field
   - name: checkpoint
     filter:
       "{{(original.message.startswith('CEF') or original.message.startswith('0|'))
-      and original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').count('|') >= 7
-      and (original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|', 7)[7] | trim) != ''}}"
+      and original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').count('|') >= 7
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) != ''}}"
     external:
       name: cef.parse-cef
       properties:
-        input_field: "{{(('CEF:0|' ~ original.message.split('#012CEF:')[0].split('|', 1)[1]) if original.message.startswith('CEF') else original.message.split('#012CEF:')[0]).replace('CEF:0||Check Point', 'CEF:0|Check Point').replace(':=', '=')}}"
+        input_field: "{{(('CEF:0|' ~ original.message.split('#012CEF:')[0].split('|', 1)[1]) if original.message.startswith('CEF') else original.message.split('#012CEF:')[0]).replace('||Check Point|', '|Check Point|').replace(':=', '=')}}"
 
   # CEF-headless messages prefixed by a syslog relay (e.g., `syslogal CEF - LOG_CHECKPOINT - 0|Check Point|...`)
   - name: checkpoint
@@ -60,9 +60,9 @@ pipeline:
         value_sep: ":"
         item_sep: "CUSTOM_SEPARATOR"
 
-  # Space-separated exports with quoted values (e.g., `"22" "10Dec2019" "23:44:49" "eth1" ...`)
+  # Space-separated exports with quoted values, starting with the record number, the date and the time (e.g., `"22" "10Dec2019" "23:44:49" "eth1" ...`)
   - name: checkpoint
-    filter: '{{original.message.startswith(''"'') == True}}'
+    filter: '{{original.message | re_match(''^"[0-9]+" "[0-9]{1,2}[A-Za-z]{3}[0-9]{4}" "[0-9]{1,2}:[0-9]{2}:[0-9]{2}" '')}}'
     external:
       name: dsv.parse-dsv
       properties:
@@ -87,7 +87,7 @@ pipeline:
   - name: set_truncated_cef_header_fields
     filter:
       "{{(original.message.startswith('CEF') or original.message.startswith('0|'))
-      and (original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').count('|') < 7 or (original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|', 7)[7] | trim) == '')}}"
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').count('|') < 7 or (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) == '')}}"
 
   # Event time:
   # - Spark Management: `time` in UTC (e.g., `time=2026-12-15 11:46:15`), since `rt` is the later reception time
@@ -123,20 +123,20 @@ stages:
     actions:
       # Header fields of the first record are only mapped when they are complete, i.e., followed by a pipe
       - set:
-          observer.product: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
-          action.properties.product: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
-          action.properties.observer_type: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[2]}}"
+          observer.product: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[2]}}"
+          action.properties.product: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[2]}}"
+          action.properties.observer_type: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[2]}}"
           observer.vendor: "Check Point"
-        filter: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|') | length > 3}}"
+        filter: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|') | length > 3}}"
       # The event class ID is an action only for some products (e.g., `Drop` for VPN-1 & FireWall-1, an UUID for Spark Management)
       - set:
-          event.code: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[4]}}"
-        filter: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|') | length > 5}}"
+          event.code: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[4]}}"
+        filter: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|') | length > 5}}"
       - set:
-          action.name: "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[4] | lower}}"
+          action.name: "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[4] | lower}}"
         filter:
-          "{{original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|') | length > 5
-          and (original.message.split('#012CEF:')[0].replace('CEF:0||Check Point', 'CEF:0|Check Point').split('|')[4] | lower) in ['accept', 'allow', 'block', 'bypass', 'decrypt', 'detect', 'drop', 'encrypt', 'failed log in', 'inform', 'key install', 'log in', 'log out', 'prevent', 'redirect', 'reject']}}"
+          "{{original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|') | length > 5
+          and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[4] | lower) in ['accept', 'allow', 'block', 'bypass', 'decrypt', 'detect', 'drop', 'encrypt', 'failed log in', 'inform', 'key install', 'log in', 'log out', 'prevent', 'redirect', 'reject']}}"
 
   set_application_control_fields:
     actions:
@@ -327,7 +327,6 @@ stages:
           action.properties.source_key_id: "{{checkpoint.message.srckeyid}}"
           action.properties.subproduct: "{{checkpoint.message.fw_subproduct}}"
           action.properties.vpn_feature_name: "{{checkpoint.message.vpn_feature_name}}"
-          action.properties.vpn_peer_gateway: "{{checkpoint.message.peer_gateway or checkpoint.message.get('Peer Gateway')}}"
           destination.address: "{{checkpoint.message.dst}}"
           destination.domain: "{{checkpoint.message.dhost if checkpoint.message.dhost and checkpoint.message.dhost != '-' else checkpoint.message.destination_domain_name}}"
           dns.question.name: "{{checkpoint.message.dns_domain_name}}"
@@ -357,20 +356,30 @@ stages:
           user_agent.original: "{{checkpoint.message.user_agent}}"
           checkpoint.firewall.tcp_flags: "{{checkpoint.message.get('TCP Flags')}}"
 
+      # VPN peer gateway, read from the raw message when the `Peer Gateway` label slot is reused by a later label (e.g., `cs2Label=Peer Gateway cs2=... cs2Label=Rule Name cs2=...`)
+      - set:
+          action.properties.vpn_peer_gateway: "{{checkpoint.message.peer_gateway or checkpoint.message.get('Peer Gateway')}}"
+      - set:
+          action.properties.vpn_peer_gateway: "{{original.message.split('Label=Peer Gateway ', 1)[1].split(' ')[0].split('=', 1)[1]}}"
+        filter:
+          "{{not (final.action and final.action.properties and final.action.properties.vpn_peer_gateway)
+          and 'Label=Peer Gateway ' in original.message
+          and '=' in original.message.split('Label=Peer Gateway ', 1)[1].split(' ')[0]}}"
+
       # Vendor of the records recognized by a parser (see `set_truncated_cef_header_fields` for truncated headers)
       - set:
           observer.vendor: "Check Point"
         filter: "{{checkpoint.message is defined and checkpoint.message != null and checkpoint.message | length > 0}}"
 
       # Requested URL, domain-only values (e.g., DNS reputation `request=domain.example`) are ignored:
-      # - absolute URLs set both fields
+      # - absolute URLs (scheme at the start of the value) set both fields
       # - request targets without scheme (e.g., `/index.html`) only set the original URL
       - set:
           url.original: "{{checkpoint.message.request}}"
-        filter: "{{checkpoint.message.request != null and ('://' in checkpoint.message.request or checkpoint.message.request.startswith('/'))}}"
+        filter: "{{checkpoint.message.request != null and ((checkpoint.message.request | re_match('^[A-Za-z][A-Za-z0-9+.-]*://')) or checkpoint.message.request.startswith('/'))}}"
       - set:
           url.full: "{{checkpoint.message.request}}"
-        filter: "{{checkpoint.message.request != null and '://' in checkpoint.message.request}}"
+        filter: "{{checkpoint.message.request != null and (checkpoint.message.request | re_match('^[A-Za-z][A-Za-z0-9+.-]*://'))}}"
 
       # Ports: the lowest priority raw field is set first, then overridden by the highest priority one.
       # Only the first token is kept since truncated messages may append the next key to the value (e.g., `dpt=6200 cs2`),
@@ -491,9 +500,10 @@ stages:
         filter: "{{checkpoint.message.proto != null
           and (checkpoint.message.proto is number or checkpoint.message.proto.isdigit())}}"
 
+      # Gateway name from the CN of its SIC name, the attribute name is case-insensitive (e.g., `CN=fw01,O=...`, `cn=fw01,o=...`)
       - set:
-          log.hostname: "{{(checkpoint.message.originsicname or checkpoint.message.origin_sic_name).replace('\\\\,', '__ESCAPED_COMMA__').replace('\\\\', '').split('CN=')[1].split(',')[0].replace('__ESCAPED_COMMA__', ',')}}"
-        filter: "{{(checkpoint.message.originsicname or checkpoint.message.origin_sic_name) != null and 'CN=' in (checkpoint.message.originsicname or checkpoint.message.origin_sic_name).replace('\\\\', '')}}"
+          log.hostname: "{{(checkpoint.message.originsicname or checkpoint.message.origin_sic_name).replace('\\\\,', '__ESCAPED_COMMA__').replace('\\\\', '')[((checkpoint.message.originsicname or checkpoint.message.origin_sic_name).replace('\\\\,', '__ESCAPED_COMMA__').replace('\\\\', '') | lower).find('cn=') + 3:].split(',')[0].replace('__ESCAPED_COMMA__', ',')}}"
+        filter: "{{(checkpoint.message.originsicname or checkpoint.message.origin_sic_name) != null and 'cn=' in ((checkpoint.message.originsicname or checkpoint.message.origin_sic_name).replace('\\\\', '') | lower)}}"
 
       - translate:
         dictionary:
