@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `action.outcome`: map from `audit_status` or `status` when `outcome` is absent, and set `failure` on `Failed Log In` events
   - `event.reason`: map from the `reason`, `additional_info`, `sensor_alert_message` or `eventData` fields for every event type, and from the `Malware Action` and `Attack Information` CEF labels (which take precedence) for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
   - `event.risk_score`: map from the `Confidence` CEF label for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
-  - `log.hostname`: map from the `origin_sic_name` field when `originsicname` is absent (e.g., syslog events)
+  - `log.hostname`: map from the `origin_sic_name` field when `originsicname` is absent (e.g., syslog events), and match the `CN` attribute case-insensitively (e.g., `cn=cp_mgmt` in management logs)
   - `network.bytes`: map from the `bytes` field when `in` and `out` are absent
   - `rule.name`: fallback to the `Threat Prevention Rule Name` CEF label
   - `source.domain`: fallback to the `machine` field of management audit logs
@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `action.properties.icmp_type`: fallback to the `ICMP Type` CEF label
   - `action.properties.ike_ids`: parse from CEF events, keys such as `ike_ids:=` are now handled
   - `action.properties.ike_mode`: parse from CEF events, keys such as `ike:=` are now handled
-  - `action.properties.vpn_peer_gateway`: fallback to the `Peer Gateway` CEF label
+  - `action.properties.vpn_peer_gateway`: fallback to the `Peer Gateway` CEF label, read from the raw message when its slot is reused by a later label (e.g., `Rule Name`)
   - `checkpoint.application_name`: map from the `Application Name` CEF label for every product, the CEF header `Name` still takes precedence for Application Control
   - `checkpoint.malware_action_or_attack_information`: map from the `Malware Action` CEF label, or `Attack Information` when absent, for every product instead of `SmartDefense` only
   - `checkpoint.malware_family`: map from the `Malware Family` CEF label for every product instead of `SmartDefense` only
@@ -65,9 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix parsing of messages observed in production:
   - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`, fragment keys with a leading underscore (e.g., `_tenant_id`) or a trailing colon (e.g., `scheme:=IKE`) included
-  - Parse CEF messages with a non-zero version (e.g., `CEF:1.0`, `CEF:11`) or relayed with a syslog prefix
+  - Parse CEF messages with a non-zero version (e.g., `CEF:1.0`, `CEF:11`), including with a duplicated pipe before the vendor (e.g., `CEF:11||Check Point`), or relayed with a syslog prefix
   - Cut concatenated messages before the next CEF record (`#012CEF:`), other `#012` sequences are kept
-  - Stop splitting non-Check Point lines with the DSV parser
+  - Stop splitting non-Check Point lines with the DSV parser, now restricted to quoted exports starting with the record number, the date and the time
 - Fix existing ECS fields:
   - `action.name`: set from the CEF header of truncated messages, only when the event class ID is an action (e.g., `Drop`)
   - `destination.nat.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
@@ -78,8 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `observer.product`: set from the CEF header of truncated messages
   - `source.nat.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
   - `source.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
-  - `url.full`: set only when the `request` field is a URL, domain-only values are ignored
-  - `url.original`: set only when the `request` field is a URL or a request target (e.g., `/index.html`), domain-only values are ignored
+  - `url.full`: set only when the `request` field is an absolute URL (scheme at the start of the value), domain-only values are ignored
+  - `url.original`: set only when the `request` field is an absolute URL or a request target (e.g., `/index.html`), domain-only values are ignored
 
 ## [1.0.5] - 2026-11-23
 
