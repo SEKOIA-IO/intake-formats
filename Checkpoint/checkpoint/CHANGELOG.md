@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Extend parsing of existing ECS fields:
-  - `@timestamp`: map from the event time (`rt` for CEF, `time` for syslog) instead of the reception time
+  - `@timestamp`: map from the event time (`rt` for CEF when complete, `time` for syslog and Spark Management) instead of the reception time
   - `action.outcome`: map from `audit_status` or `status` when `outcome` is absent, and set `failure` on `Failed Log In` events
   - `event.reason`: map from the `reason`, `additional_info`, `sensor_alert_message` or `eventData` fields for every event type, and from the `Malware Action` and `Attack Information` CEF labels (which take precedence) for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
   - `event.risk_score`: map from the `Confidence` CEF label for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `network.bytes`: map from the `bytes` field when `in` and `out` are absent
   - `rule.name`: fallback to the `Threat Prevention Rule Name` CEF label
   - `source.domain`: fallback to the `machine` field of management audit logs
+  - `source.user.name`: map from the `user` field of Spark Management logs, keeping the login when present (e.g., `John Doe (jdoe)` to `jdoe`)
   - `threat.software.name`: map from the `Malware Family` CEF label for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
 - Extend parsing of existing custom fields:
   - `action.properties.encryption_methods`: parse from CEF events, keys such as `methods:=` are now handled
@@ -63,21 +64,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix parsing of messages observed in production:
-  - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`
+  - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`, fragment keys with a trailing colon (e.g., `scheme:=IKE`) included
   - Parse CEF messages with a non-zero version (e.g., `CEF:1.0`, `CEF:11`) or relayed with a syslog prefix
-  - Cut concatenated messages at the `#012` separator
+  - Cut concatenated messages before the next CEF record (`#012CEF:`), other `#012` sequences are kept
   - Stop splitting non-Check Point lines with the DSV parser
 - Fix existing ECS fields:
-  - `action.name`: set from the CEF header of truncated messages
+  - `action.name`: set from the CEF header of truncated messages, only when the event class ID is an action (e.g., `Drop`)
   - `destination.nat.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
   - `destination.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
+  - `event.code`: set from the CEF header of truncated messages
   - `event.risk_score`: set only when the `Confidence` CEF label is numeric
   - `network.direction`: normalize to the ECS allowed values (e.g., `Outgoing` to `outbound`) and map from `i_f_dir` as well
   - `observer.product`: set from the CEF header of truncated messages
   - `source.nat.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
   - `source.port`: keep the first numeric token only and ignore service names (e.g., `RADIUS-ACCOUNTING`) to avoid conversion warnings
   - `url.full`: set only when the `request` field is a URL, domain-only values are ignored
-  - `url.original`: set only when the `request` field is a URL, domain-only values are ignored
+  - `url.original`: set only when the `request` field is a URL or a request target (e.g., `/index.html`), domain-only values are ignored
 
 ## [1.0.5] - 2026-11-23
 
