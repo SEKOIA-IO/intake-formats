@@ -63,11 +63,8 @@ stages:
       # between an adversarial action and every indicator that run produced.
       - set:
           trace.id: "{{parsed_event.message.execution_id}}"
-          blacknoise.aev.execution_id: "{{parsed_event.message.execution_id}}"
         filter: "{{parsed_event.message.execution_id != null}}"
 
-      # Identifiers are published with the readable name they refer to, never on
-      # their own: an opaque identifier alone tells an analyst nothing.
       - set:
           blacknoise.aev.campaign_name: "{{parsed_event.message.campaign_name}}"
         filter: "{{parsed_event.message.campaign_name != null}}"
@@ -75,6 +72,11 @@ stages:
       - set:
           blacknoise.aev.campaign_id: "{{parsed_event.message.campaign_id}}"
         filter: "{{parsed_event.message.campaign_id != null}}"
+
+      # simulation_id groups the runs of one simulation inside a campaign.
+      - set:
+          blacknoise.aev.simulation_id: "{{parsed_event.message.simulation_id}}"
+        filter: "{{parsed_event.message.simulation_id != null}}"
 
       - set:
           "@timestamp": "{{parsed_event.message.start_time | to_rfc3339}}"
@@ -135,6 +137,18 @@ stages:
         mapping:
           blacknoise.aev.ioc.type: threat.indicator.type
 
+      # Every file indicator value is a path. A Windows target reports it with
+      # backslashes, which basename does not split on, so they are turned into
+      # slashes for the name only: file.path keeps the path exactly as sent. The
+      # download/delete nuance stays in blacknoise.aev.ioc.type.
+      - set:
+          threat.indicator.file.name: '{{parsed_event.message.value | replace("\\", "/") | basename}}'
+        filter: '{{parsed_event.message.type in ["filename", "download", "delete"]}}'
+
+      - set:
+          threat.indicator.file.path: "{{parsed_event.message.value}}"
+        filter: '{{parsed_event.message.type in ["filename", "download", "delete"] and parsed_event.message.value | replace("\\", "/") | basename != parsed_event.message.value}}'
+
       # A value that is neither a plain IPv4 nor a plain IPv6 address (a CIDR range,
       # an address with a port) gets no type and no threat.indicator.ip, and stays
       # searchable through threat.indicator.name.
@@ -156,26 +170,17 @@ stages:
           threat.indicator.url.domain: "{{parsed_event.message.value}}"
         filter: '{{parsed_event.message.type in ["domain", "hostname"]}}'
 
-      # ECS keeps the bare name in file.name and the full path in file.path.
-      - set:
-          threat.indicator.file.name: "{{parsed_event.message.value | basename}}"
-        filter: '{{parsed_event.message.type == "filename"}}'
-
-      - set:
-          threat.indicator.file.path: "{{parsed_event.message.value}}"
-        filter: '{{parsed_event.message.type == "filename" and parsed_event.message.value | basename != parsed_event.message.value}}'
-
       # A `filename|sha256` value carries both halves separated by a pipe, as built by
       # the appliance: f'{path}|{sha256_checksum(path)}'. Split on the last pipe only:
       # the hash never contains one, the path may.
       - set:
-          threat.indicator.file.name: "{{parsed_event.message.value.rsplit('|', 1)[0] | basename}}"
+          threat.indicator.file.name: '{{parsed_event.message.value.rsplit("|", 1)[0] | replace("\\", "/") | basename}}'
           threat.indicator.file.hash.sha256: "{{parsed_event.message.value.rsplit('|', 1)[1]}}"
         filter: '{{parsed_event.message.type == "filename|sha256" and "|" in parsed_event.message.value}}'
 
       - set:
           threat.indicator.file.path: "{{parsed_event.message.value.rsplit('|', 1)[0]}}"
-        filter: '{{parsed_event.message.type == "filename|sha256" and "|" in parsed_event.message.value and parsed_event.message.value.rsplit("|", 1)[0] | basename != parsed_event.message.value.rsplit("|", 1)[0]}}'
+        filter: '{{parsed_event.message.type == "filename|sha256" and "|" in parsed_event.message.value and parsed_event.message.value.rsplit("|", 1)[0] | replace("\\", "/") | basename != parsed_event.message.value.rsplit("|", 1)[0]}}'
 
       - set:
           threat.indicator.file.hash.md5: "{{parsed_event.message.value}}"
@@ -194,14 +199,6 @@ stages:
       - set:
           blacknoise.aev.ioc.command: "{{parsed_event.message.value}}"
         filter: '{{parsed_event.message.type == "command"}}'
-
-      - set:
-          blacknoise.aev.ioc.downloaded_file: "{{parsed_event.message.value}}"
-        filter: '{{parsed_event.message.type == "download"}}'
-
-      - set:
-          blacknoise.aev.ioc.deleted_file: "{{parsed_event.message.value}}"
-        filter: '{{parsed_event.message.type == "delete"}}'
 
       - set:
           blacknoise.aev.ioc.mac_address: "{{parsed_event.message.value | to_mac_address}}"
@@ -250,8 +247,8 @@ stages:
 
   set_simulation_context:
     actions:
-      # Paired with blacknoise.aev.target_name, set by set_system_target or
-      # set_cloud_target depending on what the simulation was aimed at.
+      # The asset is named by host.name or cloud.account.name, depending on what the
+      # simulation was aimed at.
       - set:
           blacknoise.aev.target_id: "{{parsed_event.message.target_id}}"
         filter: "{{parsed_event.message.target_id != null}}"
@@ -307,16 +304,36 @@ stages:
               "exfiltration": "Exfiltration",
               "impact": "Impact"
             } -%}
-            {#- A tactic the table does not know yet is kept as sent, not dropped. -#}
-            {{- tactics.get(parsed_event.message.tactic, parsed_event.message.tactic) -}}
+            {#- A tactic the table does not know yet is kept, in the same title case. -#}
+            {{- tactics.get(parsed_event.message.tactic, parsed_event.message.tactic | replace("_", " ") | title) -}}
         filter: "{{parsed_event.message.tactic != null}}"
+
+      # Rules and ATT&CK dashboards key on the tactic ID. An unknown tactic gets none.
+      - translate:
+        dictionary:
+          Reconnaissance: TA0043
+          Resource Development: TA0042
+          Initial Access: TA0001
+          Execution: TA0002
+          Persistence: TA0003
+          Privilege Escalation: TA0004
+          Defense Evasion: TA0005
+          Credential Access: TA0006
+          Discovery: TA0007
+          Lateral Movement: TA0008
+          Collection: TA0009
+          Command and Control: TA0011
+          Exfiltration: TA0010
+          Impact: TA0040
+        mapping:
+          threat.tactic.name: threat.tactic.id
 
   set_network:
     actions:
-      # `source` carries the address the simulation was launched from.
+      # `source` is the address the attack vector attacked from, snapshotted when
+      # the run was created. The vector itself is the observer, see set_attack_vector.
       - set:
           source.ip: "{{parsed_event.message.source}}"
-          observer.ip: "{{parsed_event.message.source}}"
         filter: "{{parsed_event.message.source | is_ipaddress}}"
 
       - set:
@@ -325,8 +342,10 @@ stages:
 
   set_system_target:
     actions:
+      # host.hostname is what feeds related.hosts on Sekoia, host.name does not.
       - set:
           host.name: "{{parsed_event.message.system_target.name}}"
+          host.hostname: "{{parsed_event.message.system_target.name}}"
         filter: "{{parsed_event.message.system_target.name != null}}"
 
       - set:
@@ -338,10 +357,6 @@ stages:
       - set:
           host.os.type: "{{parsed_event.message.system_target.environment}}"
         filter: "{{parsed_event.message.system_target.environment != null}}"
-
-      - set:
-          blacknoise.aev.target_name: "{{parsed_event.message.system_target.name}}"
-        filter: "{{parsed_event.message.system_target.name != null}}"
 
   set_cloud_target:
     actions:
@@ -362,20 +377,17 @@ stages:
           blacknoise.aev.cloud_domain_name: "{{parsed_event.message.cloud_target.domain_name}}"
         filter: "{{parsed_event.message.cloud_target.domain_name != null}}"
 
-      - set:
-          blacknoise.aev.target_name: "{{parsed_event.message.cloud_target.name}}"
-        filter: "{{parsed_event.message.cloud_target.name != null}}"
-
   set_attack_vector:
     actions:
-      # Kept out of source.ip on purpose: `source` already carries the address the
-      # simulation was launched from, and overwriting it here would silently drop it.
+      # The attack vector is the BlackNoise appliance that runs the technique, which
+      # makes it the ECS observer. Its address is read as it is now, while source.ip
+      # keeps the one snapshotted for the run, so the two are kept apart.
       - set:
-          blacknoise.aev.attack_vector.ip: "{{parsed_event.message.attack_vector.ip}}"
+          observer.ip: "{{parsed_event.message.attack_vector.ip}}"
         filter: "{{parsed_event.message.attack_vector.ip | is_ipaddress}}"
 
       - set:
-          blacknoise.aev.attack_vector.name: "{{parsed_event.message.attack_vector.name}}"
+          observer.name: "{{parsed_event.message.attack_vector.name}}"
         filter: "{{parsed_event.message.attack_vector.name != null}}"
 
       - set:
