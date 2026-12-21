@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 2026-12-21
+
+### Added
+
+- Parse new custom field:
+    - `google_cloud_audit.resource.labels.email_id`
+
 ## 2026-08-10
 
 ### Added
