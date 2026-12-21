@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `action.properties.icmp_type`: fallback to the `ICMP Type` CEF label
   - `action.properties.ike_ids`: parse from CEF events, keys such as `ike_ids:=` are now handled
   - `action.properties.ike_mode`: parse from CEF events, keys such as `ike:=` are now handled
-  - `action.properties.vpn_peer_gateway`: fallback to the `Peer Gateway` CEF label, read from the raw message when its slot is reused by a later label (e.g., `Rule Name`)
+  - `action.properties.vpn_peer_gateway`: fallback to the `Peer Gateway` CEF label, read from the first record of the raw message when its slot is reused by a later label (e.g., `Rule Name`)
   - `checkpoint.application_name`: map from the `Application Name` CEF label for every product, the CEF header `Name` still takes precedence for Application Control
   - `checkpoint.malware_action_or_attack_information`: map from the `Malware Action` CEF label, or `Attack Information` when absent, for every product instead of `SmartDefense` only
   - `checkpoint.malware_family`: map from the `Malware Family` CEF label for every product instead of `SmartDefense` only
@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`, fragment keys with a leading underscore (e.g., `_tenant_id`) or a trailing colon (e.g., `scheme:=IKE`) included
   - Parse CEF messages with a non-zero version (e.g., `CEF:1.0`, `CEF:11`), including with a duplicated pipe before the vendor (e.g., `CEF:11||Check Point`), or relayed with a syslog prefix
   - Cut concatenated messages before the next CEF record (`#012CEF:`), other `#012` sequences are kept
+  - Ignore CEF records whose header vendor is not `Check Point`
   - Stop splitting non-Check Point lines with the DSV parser, now restricted to quoted exports starting with the record number, the date and the time
 - Fix existing ECS fields:
   - `action.name`: set from the CEF header of truncated messages, only when the event class ID is an action (e.g., `Drop`)
