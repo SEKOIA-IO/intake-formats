@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `host.os.name`: map from the `os_name` field of remote access logs
   - `host.os.version`: map from the `os_version` field of remote access logs
   - `network.packets`: map from the `packets` field
-  - `observer.vendor`: set to `Check Point`
+  - `observer.vendor`: set to `Check Point` for the recognized records
   - `rule.ruleset`: map from the `layer_name` field
   - `source.user.domain`: map from the `sntdom` field, management placeholders such as `SMC User` are ignored
   - `tls.client.server_name`: map from the `sni` field
@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Extend parsing of existing ECS fields:
-  - `@timestamp`: map from the event time (`rt` for CEF when complete, `time` for syslog and Spark Management) instead of the reception time
+  - `@timestamp`: map from the event time (`createdAt` for Infinity Portal, `time` for Spark Management and syslog, `rt` for CEF when complete) instead of the reception time
   - `action.outcome`: map from `audit_status` or `status` when `outcome` is absent, and set `failure` on `Failed Log In` events
   - `event.reason`: map from the `reason`, `additional_info`, `sensor_alert_message` or `eventData` fields for every event type, and from the `Malware Action` and `Attack Information` CEF labels (which take precedence) for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
   - `event.risk_score`: map from the `Confidence` CEF label for every product (e.g., Anti-Bot, Anti-Virus, Threat Emulation) instead of `SmartDefense` only
@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `checkpoint.application_name`: map from the `Application Name` CEF label for every product, the CEF header `Name` still takes precedence for Application Control
   - `checkpoint.malware_action_or_attack_information`: map from the `Malware Action` CEF label, or `Attack Information` when absent, for every product instead of `SmartDefense` only
   - `checkpoint.malware_family`: map from the `Malware Family` CEF label for every product instead of `SmartDefense` only
-  - `checkpoint.protection_name`: map from the `Protection Name` CEF label for every product instead of `SmartDefense` only
+  - `checkpoint.protection_name`: map from the `Protection Name` CEF label for every product instead of `SmartDefense` only, and fallback to the CEF header `Name` of threat prevention events when the label slot is reused by a later label
   - `checkpoint.protection_type`: map from the `Protection Type` CEF label for every product instead of `SmartDefense` only
   - `checkpoint.threat_prevention_rule_id`: map from the `Threat Prevention Rule ID` CEF label for every product instead of `SmartDefense` only
 - Add smart descriptions for management audit, Identity Awareness, VPN, remote access, IPS, Threat Prevention and generic traffic events
@@ -64,7 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix parsing of messages observed in production:
-  - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`, fragment keys with a trailing colon (e.g., `scheme:=IKE`) included
+  - Parse CEF messages with a truncated header, an empty extension or a missing header (fragments starting with `key=value` pairs) instead of failing with a `ValueError`, fragment keys with a leading underscore (e.g., `_tenant_id`) or a trailing colon (e.g., `scheme:=IKE`) included
   - Parse CEF messages with a non-zero version (e.g., `CEF:1.0`, `CEF:11`) or relayed with a syslog prefix
   - Cut concatenated messages before the next CEF record (`#012CEF:`), other `#012` sequences are kept
   - Stop splitting non-Check Point lines with the DSV parser
