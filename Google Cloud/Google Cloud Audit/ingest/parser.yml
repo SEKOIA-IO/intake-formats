@@ -104,7 +104,7 @@ stages:
         filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.response != null}}"
 
       - set:
-          service.type: "{{json_event.message.protoPayload.serviceData.get('@type')}}"
+          google_cloud_audit.protoPayload.serviceData.type: "{{json_event.message.protoPayload.serviceData.get('@type')}}"
         filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.serviceData != null}}"
 
       # No ECS field can hold a list of {action, member, role} triplets: keep them together in a custom field
@@ -112,15 +112,13 @@ stages:
           google_cloud_audit.protoPayload.serviceData.policyDelta.bindingDeltas: "{{json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas}}"
         filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.serviceData != null and json_event.message.protoPayload.serviceData.policyDelta != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas != null}}"
 
-      # With a single binding change, the member and the role are unambiguous: expose them in ECS fields
+      # With a single binding change on a user or a service account, the member and the role are unambiguous: expose them in ECS fields.
+      # Members look like `user:<email>` or `deleted:user:<email>?uid=<id>`; groups, domains, allUsers and principal:// identifiers are not user targets.
       - set:
-          user.target.name: "{{json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.split(':', 1)[1]}}"
+          user.target.name: "{{json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.split('?')[0].split(':')[-1]}}"
+          user.target.email: "{{json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.split('?')[0].split(':')[-1]}}"
           user.target.roles: "{{[json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].role]}}"
-        filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.serviceData != null and json_event.message.protoPayload.serviceData.policyDelta != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas | length == 1 and ':' in json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member}}"
-
-      - set:
-          user.target.email: "{{json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.split(':', 1)[1]}}"
-        filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.serviceData != null and json_event.message.protoPayload.serviceData.policyDelta != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas | length == 1 and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.split(':', 1)[0] in ['user', 'serviceAccount']}}"
+        filter: "{{json_event.message.protoPayload != null and json_event.message.protoPayload.serviceData != null and json_event.message.protoPayload.serviceData.policyDelta != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas != null and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas | length == 1 and json_event.message.protoPayload.serviceData.policyDelta.bindingDeltas[0].member.startswith(('user:', 'serviceAccount:', 'deleted:user:', 'deleted:serviceAccount:'))}}"
 
       - set:
           google_cloud_audit.protoPayload.authenticationInfo.serviceAccountKeyName: "{{json_event.message.protoPayload.authenticationInfo.serviceAccountKeyName}}"
