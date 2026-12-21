@@ -7,12 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-09
+## [1.0.0] - 2026-12-21
 
 ### Added
 
-- Add the SECUSERVE e-securemail format to parse the filtering verdict and delivery events of the e-securemail email gateway
-- Add smart descriptions for delivered, undelivered, deferred, blocked, rejected and bounced messages, and for sending servers that disconnected before transmitting the message
 - Parse new ECS fields:
   - `@timestamp`: map from raw field `stamp_filter`
   - `destination.domain`: map from raw field `delivery_to_name`
@@ -21,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `email.attachments.file.mime_type`: map from raw field `message_parts[].content_type` (named parts only)
   - `email.attachments.file.name`: map from raw field `message_parts[].name`
   - `email.attachments.file.size`: map from raw field `message_parts[].size` (named parts only)
-  - `email.delivery_timestamp`: map from raw field `stamp_delivery`
+  - `email.delivery_timestamp`: map from raw field `stamp_delivery` for delivered messages
   - `email.from.address`: map from raw field `header_from`
   - `email.local_id`: map from raw field `message_id` when it holds the internal Secumail-id
   - `email.message_id`: map from raw field `message_id` when it holds the RFC 5322 Message-ID
@@ -33,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `event.action`: map from raw field `action`
   - `event.category`: set to `email` and `network`
   - `event.dataset`: set to `secuserve.mail`
+  - `event.end`: map from raw field `stamp_delivery`
   - `event.kind`: set to `event`
   - `event.module`: set to `e-securemail`
   - `event.outcome`: map from raw field `delivery_status` (including `destroyed`)
@@ -57,3 +56,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `secuserve.e_securemail.helo_name`: map from raw field `helo_name`
   - `secuserve.e_securemail.message_size`: map from raw field `message_size`
   - `secuserve.e_securemail.qrcode`: map from raw field `message_parts[].qrcode`
+- Add the SECUSERVE e-securemail format to parse the filtering verdict and delivery events of the e-securemail email gateway
+- Add smart descriptions for delivered, undelivered, deferred, blocked, rejected and bounced messages, and for sending servers that disconnected before transmitting the message
