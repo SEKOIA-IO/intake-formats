@@ -1,6 +1,19 @@
 name: "openbsd-packet-filter"
 pipeline:
+  - name: parsed_relay
+    filter: '{{original.message.startswith("forwarded BOOTREQUEST for ")}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        output_field: message
+        pattern: "^forwarded BOOTREQUEST for %{MAC:client_mac} to %{IP:server_ip}$"
+
+  - name: set_relay_fields
+    filter: '{{original.message.startswith("forwarded BOOTREQUEST for ")}}'
+
   - name: parsed_event
+    filter: '{{not original.message.startswith("forwarded BOOTREQUEST for ")}}'
     external:
       name: grok.match
       properties:
@@ -21,8 +34,23 @@ pipeline:
           OTHER_2: "%{DATA:transport_type},%{GREEDYDATA:error_msg}"
 
   - name: set_ecs_fields
+    filter: '{{not original.message.startswith("forwarded BOOTREQUEST for ")}}'
+
   - name: set_custom_fields
+    filter: '{{not original.message.startswith("forwarded BOOTREQUEST for ")}}'
+
 stages:
+  set_relay_fields:
+    actions:
+      - set:
+          client.mac: "{{parsed_relay.message.client_mac}}"
+          event.action: "forwarded-bootrequest"
+          event.category: ["network"]
+          event.type: ["info"]
+          destination.ip: "{{parsed_relay.message.server_ip}}"
+          network.protocol: "dhcp"
+        filter: "{{parsed_relay.message.server_ip | is_ipaddress}}"
+
   set_ecs_fields:
     actions:
       - set:
