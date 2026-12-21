@@ -1,7 +1,7 @@
 name: cef
 ignored_values: ["-"]
 pipeline:
-  # CEF and CEF-headless messages with a complete header (7 pipe-separated header fields) and a non-empty extension.
+  # Check Point CEF and CEF-headless messages with a complete header (7 pipe-separated header fields) and a non-empty extension.
   # - only the first message is kept when several messages are concatenated with the escaped syslog newline (`#012CEF:`), other `#012` sequences are kept
   # - the CEF version is normalized to `0` (e.g., `CEF:1.0|`, `CEF:11|`) since only this version is supported by the CEF stage
   # - the duplicated pipe before the vendor (e.g., `CEF:0||Check Point`) is removed, whatever the CEF version
@@ -10,7 +10,8 @@ pipeline:
     filter:
       "{{(original.message.startswith('CEF') or original.message.startswith('0|'))
       and original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').count('|') >= 7
-      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) != ''}}"
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) != ''
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[1] | trim) == 'Check Point'}}"
     external:
       name: cef.parse-cef
       properties:
@@ -83,11 +84,13 @@ pipeline:
           - proto
         delimiter: " "
 
-  # CEF messages truncated inside their header (e.g., `0|Check Point|VPN-1 & FireWall-1|Check Point|Drop|https|Unk`)
+  # Check Point CEF messages truncated inside their header (e.g., `0|Check Point|VPN-1 & FireWall-1|Check Point|Drop|https|Unk`)
   - name: set_truncated_cef_header_fields
     filter:
       "{{(original.message.startswith('CEF') or original.message.startswith('0|'))
-      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').count('|') < 7 or (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) == '')}}"
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').count('|') < 7 or (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|', 7)[7] | trim) == '')
+      and original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|') | length > 2
+      and (original.message.split('#012CEF:')[0].replace('||Check Point|', '|Check Point|').split('|')[1] | trim) == 'Check Point'}}"
 
   # Event time:
   # - Spark Management: `time` in UTC (e.g., `time=2026-12-15 11:46:15`), since `rt` is the later reception time
@@ -356,15 +359,15 @@ stages:
           user_agent.original: "{{checkpoint.message.user_agent}}"
           checkpoint.firewall.tcp_flags: "{{checkpoint.message.get('TCP Flags')}}"
 
-      # VPN peer gateway, read from the raw message when the `Peer Gateway` label slot is reused by a later label (e.g., `cs2Label=Peer Gateway cs2=... cs2Label=Rule Name cs2=...`)
+      # VPN peer gateway, read from the first record of the raw message when the `Peer Gateway` label slot is reused by a later label (e.g., `cs2Label=Peer Gateway cs2=... cs2Label=Rule Name cs2=...`)
       - set:
           action.properties.vpn_peer_gateway: "{{checkpoint.message.peer_gateway or checkpoint.message.get('Peer Gateway')}}"
       - set:
-          action.properties.vpn_peer_gateway: "{{original.message.split('Label=Peer Gateway ', 1)[1].split(' ')[0].split('=', 1)[1]}}"
+          action.properties.vpn_peer_gateway: "{{original.message.split('#012CEF:')[0].split('Label=Peer Gateway ', 1)[1].split(' ')[0].split('=', 1)[1]}}"
         filter:
           "{{not (final.action and final.action.properties and final.action.properties.vpn_peer_gateway)
-          and 'Label=Peer Gateway ' in original.message
-          and '=' in original.message.split('Label=Peer Gateway ', 1)[1].split(' ')[0]}}"
+          and 'Label=Peer Gateway ' in original.message.split('#012CEF:')[0]
+          and '=' in original.message.split('#012CEF:')[0].split('Label=Peer Gateway ', 1)[1].split(' ')[0]}}"
 
       # Vendor of the records recognized by a parser (see `set_truncated_cef_header_fields` for truncated headers)
       - set:
