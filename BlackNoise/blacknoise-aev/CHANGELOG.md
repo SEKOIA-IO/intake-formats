@@ -59,7 +59,8 @@ and this project adheres to
   - `threat.indicator.url.full`: map from `value` for `url` indicators
   - `threat.tactic.id`: map from `tactic` (MITRE ATT&CK tactic ID, known tactics only)
   - `threat.tactic.name`: map from `tactic`
-  - `threat.technique.id`: map from `techniques`
+  - `threat.technique.id`: map from `techniques` (parent technique IDs, deduplicated)
+  - `threat.technique.subtechnique.id`: map from `techniques` (full sub-technique IDs)
   - `trace.id`: map from `execution_id`
 - Parse new custom fields:
   - `blacknoise.aev.attack_vector.type`: map from `attack_vector.type`
