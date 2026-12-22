@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add the `automation_module_uuid` parameter to the manifest.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added
