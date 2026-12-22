@@ -1,36 +1,111 @@
-name: daspren-parad
+name: daspren-parad-v2
+ignored_values: []
 pipeline:
   - name: json
+    description: ""
+    filter: ""
     external:
       name: json.parse-json
       properties:
         input_field: "{{original.message}}"
         output_field: event
   - name: set_recommended
-  - name: set_fields
-
+    description: ""
+    filter: ""
+    external: null
+  - name: set_access_fields
+    description: ""
+    filter: '{{ json.event.event.event_kind == "DataAccess" }}'
+    external: null
 stages:
   set_recommended:
     actions:
       - set:
-          observer.vendor: "Daspren"
-          observer.product: "Parad"
-          observer.type: "dlp-solution"
-  set_fields:
+          observer.type: dlp-solution
+          observer.vendor: Daspren
+          observer.product: Parad
+        filter: ""
+        name: set
+  set_access_fields:
     actions:
       - set:
-          "@timestamp": "{{json.event.time}}"
-          process.name: "{{json.event.executable_basename}}"
-          process.executable: "{{json.event.executable}}"
-          process.pid: "{{json.event.pid}}"
-          process.parent.pid: "{{json.event.ppid}}"
-          daspren.process.hash.blake3: "{{json.event.hash}}"
-          process.code_signature.exists: "{{json.event.signed}}"
-          host.hostname: "{{json.event.machine_name}}"
-          host.name: "{{json.event.machine_name}}"
-          host.os.type: "{{json.event.os}}"
-          agent.version: "{{json.event.parad_version}}"
-          agent.id: "{{json.event.env_id}}"
-          event.action: "{{json.event.message}}"
-          file.name: "{{json.event.basename}}"
-          file.path: "{{json.event.fullpath}}"
+          user.id: "{{json.event.event.process.owner.id}}"
+          agent.id: "{{json.event.event.metadata.agent_metadata.parad.env_id}}"
+          file.size: "{{json.event.event.document_size}}"
+          host.name: "{{json.event.event.metadata.agent_metadata.machine.machine_name}}"
+          log.level: "{{json.event.event.metadata.level}}"
+          user.name: "{{json.event.event.process.owner.name}}"
+          "@timestamp": "{{json.event.event.metadata.time}}"
+          agent.type: "{{json.event.event.metadata.agent_metadata.component}}"
+          event.kind: "{{json.event.event.event_kind}}"
+          event.type: access
+          process.pid: "{{json.event.event.process.pid}}"
+          host.os.type: "{{json.event.event.metadata.agent_metadata.machine.os}}"
+          process.name: "{{json.event.event.actor.Executable.path | basename}}"
+          agent.version: "{{json.event.event.metadata.agent_metadata.parad.parad_version}}"
+          host.hostname: "{{json.event.event.metadata.agent_metadata.machine.machine_name}}"
+          process.start: "{{json.event.event.process.process_id.start_time_rfc_3339}}"
+          source.domain: "{{json.event.event.document_source.Website.url}}"
+          event.category: "{{json.event.event.actor.Executable.app.category.name}}"
+          daspren.smb.access: "{{json.event.event.is_smb_share}}"
+          destination.domain: "{{json.event.event.destination.WebApp.url}}"
+          process.executable: "{{json.event.event.actor.Executable.path}}"
+          process.parent.pid: "{{json.event.event.process.ppid}}"
+          daspren.file.labels: |
+            [ {%- for label in json.event.event.labels -%}
+            "{{label.name}}",
+            {%- endfor -%}]
+          daspren.host.groups: |
+            [ {%- for group in json.event.event.groups -%}
+            "{{group.name}}",
+            {%- endfor -%}]
+          daspren.access_decision: "{{json.event.event.access_decision}}"
+          daspren.parent.process.id: "{{json.event.event.process.parent_process_id}}"
+          process.parent.executable: "{{json.event.event.actor.Executable.parent_path}}"
+          daspren.rules.decision.odg: >-
+            [ {%- for rule in  
+            json.event.event.decision_explanation.reason.AccessRule.matched_rule_ids  
+            -%}"{{rule[0].odg}}",{%- endfor -%}]
+          daspren.process.hash.blake3: "{{json.event.event.actor.Executable.b3_hash}}"
+          daspren.category.description: "{{json.event.event.actor.Executable.app.category.description}}"
+          daspren.rules.decision.group: >-
+            [ {%- for rule in
+            json.event.event.decision_explanation.reason.AccessRule.matched_rule_ids
+            -%}"{{rule[0].group}}",{%- endfor -%}]
+          daspren.protected.folder.name: >-
+            [ {%- for folder in
+            json.event.event.protected_folders-%}"{{folder.name}}",{%- endfor
+            -%}]
+          daspren.protected.folder.path: >-
+            [ {%- for folder in
+            json.event.event.protected_folders-%}"{{folder.path}}",{%- endfor
+            -%}]
+          process.code_signature.exists: "{{json.event.event.actor.Executable.signed}}"
+          process.entry_leader.executable: >-
+            {{json.event.event.document_source.Executable.executable_path.Executable.Windows.original}}
+        filter: ""
+        name: set
+      - set:
+          file.name: "{{json.event.event.operation.Read.file.path | basename}}"
+          file.path: "{{json.event.event.operation.Read.file.path}}"
+          event.action: read
+        filter: '{{ "Read" in json.event.event.operation }}'
+        name: set
+      - set:
+          file.name: "{{json.event.event.operation.Written.file.path | basename}}"
+          file.path: "{{json.event.event.operation.Written.file.path}}"
+          event.action: written
+        filter: '{{ "Written" in json.event.event.operation }}'
+        name: set
+      - set:
+          file.name: "{{json.event.event.operation.Moved.file.path | basename}}"
+          file.path: "{{json.event.event.operation.Moved.file.path}}"
+          event.action: moved
+        filter: '{{ "Moved" in json.event.event.operation }}'
+        name: set
+      - set:
+          file.name: "{{json.event.event.operation.Deleted.file.path | basename}}"
+          file.path: "{{json.event.event.operation.Deleted.file.path}}"
+          event.action: deleted
+        filter: '{{ "Deleted" in json.event.event.operation }}'
+        name: set
