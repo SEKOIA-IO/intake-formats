@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the Broadcom Cloud Secure Web Gateway connector from the manifest: this format receives its logs over syslog
+- Link the manifest to the `Broadcom` automation module
+
 ## 2024-02-23 - 1.0.0
 
 ### Added
