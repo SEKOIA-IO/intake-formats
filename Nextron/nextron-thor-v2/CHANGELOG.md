@@ -1,0 +1,258 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-11-03
+
+### Added
+
+- Add the initial parser for Nextron THOR APT scanner JSON logs (log_version v2.x)
+- Parse new ECS fields:
+  - `@timestamp`: map from raw field `time`
+  - `destination.ip`: map from raw field `rip` (ProcessConnections, `*` ignored)
+  - `destination.port`: map from raw field `rport` (ProcessConnections, `*` ignored)
+  - `dns.question.name`: map from raw field `entry` (DNSCache, Hosts)
+  - `dns.resolved_ip`: map from raw field `ip` (DNSCache, Hosts, `*` ignored)
+  - `error.message`: map from raw field `error` (all modules but WER)
+  - `event.action`: map from raw field `reason` (MFT USN journal change, e.g. `FILE_CREATE`)
+  - `event.category`: derived from raw fields `module`, `level` and `message` (Elastic THOR taxonomy, `intrusion_detection` appended on alerts, `malware` on `Malware file found`)
+  - `event.code`: map from raw field `event_id` (Eventlog, EVTX, ETL)
+  - `event.duration`: derived from raw field `duration` (`H hours M mins S secs` converted to nanoseconds)
+  - `event.end`: map from raw field `end_time` (Startup, Init, Report, Yara, Sigma)
+  - `event.kind`: set to `alert` when raw field `level` is `Alert`
+  - `event.module`: map from raw field `module`
+  - `event.reason`: map from raw fields `reason` (all modules but MFT), `desc` (DNSCache, ProcessConnections, Firewall)
+  - `event.reference`: map from raw field `ref` (RegistryChecks, http(s) URLs only)
+  - `event.risk_score`: map from raw field `score`
+  - `event.severity`: derived from raw field `level` (`1` for Debug/Info, `2` for Notice, `3` for Warning/Error, `4` for Alert)
+  - `event.start`: map from raw field `start_time` (Startup, Init, Report, Yara, Sigma)
+  - `event.type`: derived from raw field `module` (Elastic THOR taxonomy, `info` appended on registry alerts)
+  - `file.accessed`: map from raw fields `file.accessed`, `files[0].accessed`, `image.accessed` (ServiceCheck), `log_accessed` (LogScan), `accessed` (MFT), `access` (Timestomp)
+  - `file.created`: map from raw fields `file.created`, `files[0].created`, `image.created` (ServiceCheck), `log_created` (LogScan), `created` (MFT, Amcache, Timestomp)
+  - `file.ctime`: map from raw fields `file.changed`, `files[0].changed`, `changed` (Timestomp)
+  - `file.directory`: derived from raw field `folder` (MFT directory records, parent folder), map from raw field `directory` (Timestomp)
+  - `file.drive_letter`: derived from raw field `drive` (Timestomp, `C:` to `C`)
+  - `file.extension`: map from raw field `file.ext` (leading dot removed)
+  - `file.group`: map from raw fields `file.group`, `exe_group` (ServiceCheck systemd)
+  - `file.hash.md5`: map from raw fields `file.md5`, `files[0].md5`, `image.md5` (ServiceCheck), `md5` (Autoruns)
+  - `file.hash.sha1`: map from raw fields `file.sha1`, `files[0].sha1`, `image.sha1` (ServiceCheck), `sha1` (ServiceCheck systemd, Amcache)
+  - `file.hash.sha256`: map from raw fields `file.sha256`, `files[0].sha256`, `image.sha256` (ServiceCheck), `sha256` (Autoruns)
+  - `file.mode`: derived from raw fields `file.permissions`, `exe_mode` (ServiceCheck systemd), converted to octal
+  - `file.mtime`: map from raw fields `file.modified`, `files[0].modified`, `image.modified` (ServiceCheck), `log_modified` (LogScan), `modified` (MFT, Timestomp), `timestamp` (SHIMCache)
+  - `file.name`: map from raw fields `image_name` (Autoruns), `filename` (MFT), derived from the base name of `folder` (MFT directory records), otherwise derived from the base name of `file.path`
+  - `file.owner`: map from raw fields `file.owner`, `files[0].owner`, `image.owner` (ServiceCheck), `exe_owner` (ServiceCheck systemd)
+  - `file.path`: map from raw fields `file` (string), `file.path`, `files[0].path`, `folder` (MFT directory records), `job` (AtJobs), `image_path` (Autoruns), `executable` (ServiceCheck systemd), `entry` (SHIMCache), `link_file` (Lnk), `target` (DumpScan)
+  - `file.pe.company`: map from raw fields `file.company`, `files[0].company`, `image.company` (ServiceCheck), `company` (Amcache)
+  - `file.pe.description`: map from raw fields `file.desc`, `files[0].desc`, `image.desc` (ServiceCheck), `description` (Amcache)
+  - `file.pe.imphash`: map from raw fields `file.imphash`, `files[0].imphash`, `image.imphash` (ServiceCheck)
+  - `file.pe.original_file_name`: map from raw fields `file.original_name`, `files[0].original_name`, `image.original_name` (ServiceCheck)
+  - `file.pe.product`: map from raw fields `file.product`, `files[0].product`, `image.product` (ServiceCheck), `product` (Amcache)
+  - `file.size`: map from raw fields `file.size`, `files[0].size`, `image.size` (ServiceCheck), `size` (Amcache)
+  - `file.type`: set to `dir` for MFT directory records
+  - `host.architecture`: map from raw field `arch` (Startup)
+  - `host.name`: map from raw field `hostname`
+  - `host.os.family`: set to `windows` for Windows Startup platform events
+  - `host.os.full`: map from raw field `name` (Startup)
+  - `host.os.kernel`: map from raw field `kernel_version` (Startup)
+  - `host.os.type`: derived from raw fields `kernel_name` and `name` (Startup, `linux`, `macos` or `windows`)
+  - `host.os.version`: map from raw field `version` (Startup)
+  - `log.level`: map from raw field `level`
+  - `message`: map from raw field `message`
+  - `network.transport`: map from raw field `protocol` (lowercased)
+  - `observer.product`: set to `THOR`
+  - `observer.vendor`: set to `Nextron Systems`
+  - `package.installed`: map from raw field `installed_on` (HotfixCheck, `M/D/YYYY` parsed)
+  - `package.name`: map from raw field `hotfix_id` (HotfixCheck)
+  - `package.reference`: map from raw field `caption` (HotfixCheck)
+  - `process.command_line`: map from raw field `command` (ProcessCheck, ProcessIntegrity, ProcessConnections)
+  - `process.executable`: map from raw fields `image.path`, `files[0].path`, `apppath` (WER)
+  - `process.hash.md5`: map from raw fields `image.md5`, `files[0].md5`
+  - `process.hash.sha1`: map from raw fields `image.sha1`, `files[0].sha1`
+  - `process.hash.sha256`: map from raw fields `image.sha256`, `files[0].sha256`
+  - `process.name`: map from raw fields `process_name`, `exe` (WER), otherwise derived from the base name of `apppath` (WER)
+  - `process.parent.executable`: map from raw field `parent`
+  - `process.parent.pid`: map from raw field `ppid`
+  - `process.pe.company`: map from raw fields `image.company`, `files[0].company`
+  - `process.pe.description`: map from raw fields `image.desc`, `files[0].desc`
+  - `process.pe.imphash`: map from raw fields `image.imphash`, `files[0].imphash`
+  - `process.pe.original_file_name`: map from raw fields `image.original_name`, `files[0].original_name`
+  - `process.pe.product`: map from raw fields `image.product`, `files[0].product`
+  - `process.pid`: map from raw field `pid`
+  - `process.start`: map from raw field `created` (ProcessCheck, ProcessIntegrity, ProcessConnections, epoch placeholders ignored)
+  - `process.user.name`: derived from raw field `owner` (user part of `DOMAIN\user`)
+  - `registry.data.strings`: map from raw field `value` (RegistryChecks), derived from raw fields `command` and `arguments` (Autoruns)
+  - `registry.hive`: derived from raw fields `key` (ServiceCheck, RegistryChecks), `path` (RegistryChecks), `location` (Autoruns, WMIStartup), set to `HKLM` for SHIMCache and hive-less ServiceCheck keys
+  - `registry.key`: map from raw fields `key` (ServiceCheck, RegistryChecks), `path` (RegistryChecks), `location` (Autoruns, WMIStartup), `hive` (SHIMCache), hive prefix removed
+  - `registry.path`: derived from `registry.hive`, `registry.key` and raw fields `name` (RegistryChecks), `entry` (Autoruns)
+  - `registry.value`: map from raw fields `name` (RegistryChecks), `entry` (Autoruns)
+  - `rule.author`: map from raw field `reasons[0].signature.author`
+  - `rule.category`: map from raw field `reasons[0].sigclass`
+  - `rule.description`: map from raw fields `reasons[0].signature.description`, `reasons[0].name` (part after ` / `), IOC set name in `reasons[0].signature.ref`, `desc` (DNSCache, ProcessConnections, Firewall)
+  - `rule.id`: map from raw field `reasons[0].signature.rulename`
+  - `rule.name`: map from raw fields `reasons[0].signature.rulename`, `reasons[0].name`, `rule` (Eventlog, LogScan, EVTX, Sigma), `signature` (DNSCache, ProcessConnections, Firewall)
+  - `rule.reference`: first http(s) URL found in raw field `reasons[0].signature.ref`
+  - `rule.ruleset`: map from raw field `reasons[0].sigtype`
+  - `rule.uuid`: map from raw field `reasons[0].signature.id`
+  - `service.name`: map from raw fields `key_name` (Windows), `unit` (systemd)
+  - `source.ip`: map from raw field `ip` (ProcessConnections, `*` ignored)
+  - `source.port`: map from raw field `port` (ProcessConnections, `*` ignored)
+  - `threat.framework`: set to `MITRE ATT&CK` when a technique is found in the signature or IOC set tags
+  - `threat.technique.id`: derived from raw field `reasons[0].signature.tags` or the IOC set tags (parent technique, `T1059_001` to `T1059`)
+  - `threat.technique.subtechnique.id`: derived from raw field `reasons[0].signature.tags` or the IOC set tags (`T1059_001` to `T1059.001`)
+  - `user.domain`: map from raw field `domain` (Users, UserDir, LoggedIn), derived from the domain part of `user.name` (`DOMAIN\user`)
+  - `user.full_name`: map from raw field `full_name` (Users)
+  - `user.group.id`: map from raw field `groupid` (Users)
+  - `user.group.name`: map from raw field `run_as_group` (ServiceCheck systemd)
+  - `user.id`: map from raw fields `userid` (Users, UserDir, LoggedIn), `user` when it is a Windows SID (AtJobs)
+  - `user.name`: map from raw fields `user` (unless a Windows SID), `run_as_user`, `installed_by` (HotfixCheck), `message` (Startup `Running as user:`), domain part removed
+- Parse new custom fields:
+  - `nextron.thor.amcache.element`: map from raw field `element` (Amcache)
+  - `nextron.thor.amcache.first_run`: map from raw field `first_run` (Amcache)
+  - `nextron.thor.archive.first_bytes`: map from raw field `archive.firstbytes` (Filescan)
+  - `nextron.thor.archive.md5`: map from raw field `archive.md5` (Filescan)
+  - `nextron.thor.archive.path`: map from raw field `archive.path` (Filescan)
+  - `nextron.thor.archive.sha1`: map from raw field `archive.sha1` (Filescan)
+  - `nextron.thor.archive.sha256`: map from raw field `archive.sha256` (Filescan)
+  - `nextron.thor.archive.size`: map from raw field `archive.size` (Filescan)
+  - `nextron.thor.archive.type`: map from raw field `archive.type` (Filescan)
+  - `nextron.thor.autorun.arguments`: map from raw field `arguments` (Autoruns, WMIStartup)
+  - `nextron.thor.autorun.caption`: map from raw field `caption` (Autoruns, WMIStartup)
+  - `nextron.thor.autorun.command`: map from raw field `command` (Autoruns, WMIStartup)
+  - `nextron.thor.autorun.launch_string`: map from raw field `launch_string` (Autoruns, WMIStartup)
+  - `nextron.thor.autorun.location`: map from raw field `location` (Autoruns, WMIStartup)
+  - `nextron.thor.autorun.type`: map from raw field `type` (Autoruns, WMIStartup)
+  - `nextron.thor.cron.command`: map from raw field `command` (Cron)
+  - `nextron.thor.cron.schedule`: map from raw field `schedule` (Cron)
+  - `nextron.thor.cron.value`: map from raw field `value` (Cron)
+  - `nextron.thor.cron.variable`: map from raw field `variable` (Cron)
+  - `nextron.thor.dump.type`: map from raw field `type` (DumpScan)
+  - `nextron.thor.duration`: map from raw field `duration`
+  - `nextron.thor.entries`: map from raw field `entries`
+  - `nextron.thor.env.value`: map from raw field `value` (EnvCheck)
+  - `nextron.thor.env.variable`: map from raw field `var` (EnvCheck)
+  - `nextron.thor.eventlog.channel`: map from raw fields `event_channel` (Eventlog, EVTX, ETL), `name` (Eventlog)
+  - `nextron.thor.eventlog.computer`: map from raw field `event_computer` (Eventlog, EVTX, ETL)
+  - `nextron.thor.eventlog.entry`: map from raw field `entry` (Eventlog, EVTX, ETL)
+  - `nextron.thor.eventlog.level`: map from raw field `event_level` (Eventlog, EVTX, ETL)
+  - `nextron.thor.eventlog.scanned`: map from raw field `scanned` (Eventlog)
+  - `nextron.thor.eventlog.time`: map from raw field `event_time` (Eventlog, EVTX, ETL)
+  - `nextron.thor.file.exists`: derived from raw fields `file.exists`, `files[0].exists` (`yes`/`no` to boolean)
+  - `nextron.thor.file.first_bytes`: map from raw field `file.firstbytes`
+  - `nextron.thor.file.internal_name`: map from raw field `file.internal_name`
+  - `nextron.thor.file.legal_copyright`: map from raw field `file.legal_copyright`
+  - `nextron.thor.file.type`: map from raw fields `file.type`, `files[0].type`, `exe_magic` (ServiceCheck systemd)
+  - `nextron.thor.firewall.port`: map from raw field `port` (Firewall)
+  - `nextron.thor.firewall.rule`: map from raw field `rule` (Firewall)
+  - `nextron.thor.firewall.rule_name`: map from raw field `rule_name` (Firewall)
+  - `nextron.thor.license.expires`: map from raw field `expires` (Init)
+  - `nextron.thor.license.file`: map from raw field `license` (Init)
+  - `nextron.thor.license.owner`: map from raw field `owner` (Init)
+  - `nextron.thor.license.scanner`: map from raw field `scanner` (Init)
+  - `nextron.thor.license.starts`: map from raw field `starts` (Init)
+  - `nextron.thor.license.type`: map from raw field `type` (Init)
+  - `nextron.thor.license.valid`: derived from raw field `valid` (Init, `yes`/`no` to boolean)
+  - `nextron.thor.lnk.target`: map from raw field `target` (Lnk)
+  - `nextron.thor.log_version`: map from raw field `log_version`
+  - `nextron.thor.logscan.entry`: map from raw field `entry` (LogScan)
+  - `nextron.thor.matched`: map from raw field `reasons[0].matched[0].data`
+  - `nextron.thor.mft.deleted`: derived from raw field `deleted` (MFT, `yes`/`no` to boolean)
+  - `nextron.thor.mft.flags`: map from raw field `flags` (MFT)
+  - `nextron.thor.mft.usn_entry`: map from raw field `entry` (MFT)
+  - `nextron.thor.mft.usn_time`: map from raw field `event_time` (MFT)
+  - `nextron.thor.pe_sieve.hdr_mod`: map from raw field `hdr_mod` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.iat_hooked`: map from raw field `iat_hooked` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.implanted`: map from raw field `implanted` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.other`: map from raw field `other` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.patched`: map from raw field `patched` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.reference`: map from raw field `reference` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.reference_2`: map from raw field `reference_2` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.replaced`: map from raw field `replaced` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.skipped`: map from raw field `skipped` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.suspicious_sections`: map from raw field `Suspicious_sections` (ProcessIntegrity)
+  - `nextron.thor.pe_sieve.unreachable_file`: map from raw field `unreachable_file` (ProcessIntegrity)
+  - `nextron.thor.platform.build_number`: map from raw field `build_number` (Startup)
+  - `nextron.thor.platform.installed_on`: map from raw field `installed_on` (Startup)
+  - `nextron.thor.platform.processor`: map from raw field `proc` (Startup)
+  - `nextron.thor.platform.type`: map from raw field `type` (Startup)
+  - `nextron.thor.process.connection_count`: map from raw field `connection_count`
+  - `nextron.thor.process.image.accessed`: map from raw field `image.accessed`
+  - `nextron.thor.process.image.created`: map from raw field `image.created`
+  - `nextron.thor.process.image.first_bytes`: map from raw field `image.firstbytes`
+  - `nextron.thor.process.image.modified`: map from raw field `image.modified`
+  - `nextron.thor.process.image.owner`: map from raw field `image.owner`
+  - `nextron.thor.process.image.permissions`: map from raw field `image.permissions`
+  - `nextron.thor.process.image.size`: map from raw field `image.size`
+  - `nextron.thor.process.image.type`: map from raw field `image.type`
+  - `nextron.thor.process.listen_ports`: map from raw field `listen_ports`
+  - `nextron.thor.process.session`: map from raw field `session`
+  - `nextron.thor.process.user_domain`: derived from raw field `owner` (domain part of `DOMAIN\user`)
+  - `nextron.thor.reason_count`: derived from raw field `reasons` (number of reasons)
+  - `nextron.thor.registry.modified`: map from raw field `modified` (RegistryChecks)
+  - `nextron.thor.registry.string`: map from raw field `string` (RegistryChecks)
+  - `nextron.thor.report.alerts`: map from raw field `alerts` (Report)
+  - `nextron.thor.report.errors`: map from raw field `errors` (Report)
+  - `nextron.thor.report.notices`: map from raw field `notices` (Report)
+  - `nextron.thor.report.warnings`: map from raw field `warnings` (Report)
+  - `nextron.thor.rule_date`: map from raw field `reasons[0].signature.ruledate`, IOC set date in `reasons[0].signature.ref`
+  - `nextron.thor.scan_id`: map from raw field `scanid`
+  - `nextron.thor.scanned_elements`: map from raw field `scanned_elements`
+  - `nextron.thor.service.command`: map from raw field `command` (ServiceCheck systemd)
+  - `nextron.thor.service.description`: map from raw field `description` (ServiceCheck)
+  - `nextron.thor.service.display_name`: map from raw field `service_name` (ServiceCheck)
+  - `nextron.thor.service.failure_command`: map from raw field `failure_command` (ServiceCheck)
+  - `nextron.thor.service.image.first_bytes`: map from raw field `image.firstbytes` (ServiceCheck)
+  - `nextron.thor.service.image_path`: map from raw field `image_path` (ServiceCheck)
+  - `nextron.thor.service.modified`: map from raw field `modified` (ServiceCheck)
+  - `nextron.thor.service.start_type`: map from raw field `start_type` (ServiceCheck)
+  - `nextron.thor.service.unit_group`: map from raw field `unit_group` (ServiceCheck systemd)
+  - `nextron.thor.service.unit_mode`: map from raw field `unit_mode` (ServiceCheck systemd)
+  - `nextron.thor.service.unit_owner`: map from raw field `unit_owner` (ServiceCheck systemd)
+  - `nextron.thor.service.unit_path`: map from raw field `unit_path` (ServiceCheck systemd)
+  - `nextron.thor.share.name`: map from raw field `share_name` (NetworkShares)
+  - `nextron.thor.share.path`: map from raw field `path` (NetworkShares)
+  - `nextron.thor.share.permissions`: map from raw field `share_perms` (NetworkShares)
+  - `nextron.thor.shimcache.exec_flag`: derived from raw field `exec_flag` (SHIMCache, `yes`/`no` to boolean)
+  - `nextron.thor.shimcache.source`: map from raw field `path` (SHIMCache)
+  - `nextron.thor.signature_set_type`: map from raw field `type` (Init, Yara)
+  - `nextron.thor.signature_ref`: map from raw field `reasons[0].signature.ref` (verbatim, unless it is a bare URL; IOC refs read `<IOC set name> <YYYY-MM-DD> <reference> (<tags>)`)
+  - `nextron.thor.signature_tags`: map from raw field `reasons[0].signature.tags`, IOC set tags in `reasons[0].signature.ref`
+  - `nextron.thor.sigtype`: map from raw field `sigtype` (DNSCache, ProcessConnections, Firewall)
+  - `nextron.thor.task.command`: map from raw field `command` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.enabled`: derived from raw field `enabled` (ScheduledTasks, AtJobs, `yes`/`no` to boolean)
+  - `nextron.thor.task.last_run`: map from raw field `lastrun` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.logon_type`: map from raw field `logontype` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.name`: map from raw field `name` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.next_run`: map from raw field `nextrun` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.path`: map from raw fields `path` (ScheduledTasks), `job` (AtJobs)
+  - `nextron.thor.task.run_level`: map from raw field `runlevel` (ScheduledTasks, AtJobs)
+  - `nextron.thor.task.start`: derived from raw field `start` (ScheduledTasks, AtJobs, first value kept)
+  - `nextron.thor.timestomp.file_name_accessed`: map from raw field `MFT_FILE_NAME_accessed` (Timestomp)
+  - `nextron.thor.timestomp.file_name_changed`: map from raw field `MFT_FILE_NAME_changed` (Timestomp)
+  - `nextron.thor.timestomp.file_name_created`: map from raw field `MFT_FILE_NAME_created` (Timestomp)
+  - `nextron.thor.timestomp.file_name_modified`: map from raw field `MFT_FILE_NAME_modified` (Timestomp)
+  - `nextron.thor.timestomp.usn_change_time`: map from raw field `usnChangeTime` (Timestomp)
+  - `nextron.thor.user.active`: derived from raw field `active` (Users, `yes`/`no` to boolean)
+  - `nextron.thor.user.bad_password_count`: map from raw field `badpwcount` (Users, UserDir, LoggedIn)
+  - `nextron.thor.user.home`: map from raw field `home` (Users)
+  - `nextron.thor.user.is_admin`: derived from raw field `is_admin` (Users, `yes`/`no` to boolean)
+  - `nextron.thor.user.last_logon`: map from raw field `last_logon` (Users, UserDir, LoggedIn)
+  - `nextron.thor.user.locked`: derived from raw field `locked` (Users, `yes`/`no` to boolean)
+  - `nextron.thor.user.no_expire`: derived from raw field `no_expire` (Users, `yes`/`no` to boolean)
+  - `nextron.thor.user.num_logons`: map from raw field `num_logons` (Users, UserDir, LoggedIn)
+  - `nextron.thor.user.password_age`: map from raw field `pass_age` (Users, UserDir, LoggedIn)
+  - `nextron.thor.user.shell`: map from raw field `shell` (Users)
+  - `nextron.thor.userdir.created`: map from raw field `created` (UserDir)
+  - `nextron.thor.userdir.modified`: map from raw field `modified` (UserDir)
+  - `nextron.thor.wer.date`: map from raw field `date` (WER)
+  - `nextron.thor.wer.error`: map from raw field `error` (WER)
+  - `nextron.thor.wer.fault_in_module`: map from raw field `fault_in_module` (WER)
+  - `nextron.thor.wmi.event_consumer_name`: map from raw field `eventconsumername` (WMIPersistence)
+  - `nextron.thor.wmi.event_filter`: map from raw field `eventfilter` (WMIPersistence)
+  - `nextron.thor.wmi.event_filter_name`: map from raw field `eventfiltername` (WMIPersistence)
+  - `nextron.thor.wmi.filter_type`: map from raw field `filtertype` (WMIPersistence)
+  - `nextron.thor.wmi.key`: map from raw field `key` (WMIPersistence)
