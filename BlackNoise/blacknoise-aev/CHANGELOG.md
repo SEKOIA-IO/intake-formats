@@ -8,7 +8,7 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-21
+## [1.0.0] - 2026-12-22
 
 ### Added
 
@@ -37,9 +37,9 @@ and this project adheres to
   - `host.os.type`: map from `system_target.environment`
   - `observer.ip`: map from `attack_vector.ip`
   - `observer.name`: map from `attack_vector.name`
-  - `observer.product`: set to `BlackNoise`
+  - `observer.product`: set to `BlackNoise AEV`
   - `observer.type`: set to `sensor`
-  - `observer.vendor`: set to `BlackNoise`
+  - `observer.vendor`: set to `Erium`
   - `rule.description`: map from `description`
   - `rule.id`: map from `event_bn_id`
   - `rule.name`: map from `name`
@@ -53,7 +53,7 @@ and this project adheres to
   - `threat.indicator.first_seen`: map from `start_time`
   - `threat.indicator.ip`: map from `value` for `ip-src` and `ip-dst` indicators holding a single IPv4 or IPv6 address
   - `threat.indicator.name`: map from `value`
-  - `threat.indicator.provider`: set to `BlackNoise`
+  - `threat.indicator.provider`: set to `BlackNoise AEV`
   - `threat.indicator.type`: map from `type`
   - `threat.indicator.url.domain`: map from `value` for `domain` and `hostname` indicators
   - `threat.indicator.url.full`: map from `value` for `url` indicators
