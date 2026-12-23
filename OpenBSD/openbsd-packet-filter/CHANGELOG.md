@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-21
+
+### Added
+
+- Parse pfSense DHCP relay `forwarded BOOTREQUEST for <mac> to <ip>` messages, which previously extracted no fields:
+  - `client.mac` for the hardware address of the requesting client
+  - `destination.ip` for the DHCP server the request was relayed to
+  - `event.action` set to `forwarded-bootrequest`
+  - `network.protocol` set to `dhcp`
+
 ## [1.0.4] - 2026-09-28
 
 ### Fixed
