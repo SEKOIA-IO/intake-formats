@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 2026-12-21
+
+### Added
+
+- Parse the IAM policy changes carried by `serviceData` (e.g. `SetIamPolicy`)
+- Parse new ECS fields:
+    - `user.target.email` (single binding change on a user or a service account only)
+    - `user.target.name` (single binding change on a user or a service account only)
+    - `user.target.roles` (single binding change on a user or a service account only)
+- Parse new custom fields:
+    - `google_cloud_audit.protoPayload.serviceData.policyDelta.bindingDeltas`
+    - `google_cloud_audit.protoPayload.serviceData.type`
+
 ## 2026-08-10
 
 ### Added
