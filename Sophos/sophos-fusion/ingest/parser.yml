@@ -7,6 +7,31 @@ pipeline:
         input_field: "{{original.message}}"
         output_field: message
 
+  # Select once the process, its parent and the file of the detection.
+  # When the entities give an execution (`fileName:<parent> executes fileName:<child>`),
+  # the process is the executed one, the parent the executing one, and the file the executed one;
+  # otherwise the first process and the first file are kept
+  - name: resolved_entities
+    external:
+      name: json.parse-json
+      properties:
+        input_field: >-
+          {%- set entities = (parsed_event.message.source_entities | default([], true)) + (parsed_event.message.target_entities | default([], true)) -%}
+          {%- set procs = entities | selectattr('properties.__typename', '==', 'EntityProcess') | list -%}
+          {%- set files = ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFile') | list -%}
+          {%- set rels = ((parsed_event.message.entities | default({}, true)).get('relationships') or []) | selectattr('relationship', 'defined') | selectattr('relationship', '==', 'executes') | list -%}
+          {%- set child_name -%}{%- for rel in rels if (rel.get('from_entity') or '').startswith('fileName:') and (rel.get('to_entity') or '').startswith('fileName:') -%}{%- if loop.first -%}{{ rel.get('to_entity')[9:] }}{%- endif -%}{%- endfor -%}{%- endset -%}
+          {%- set parent_name -%}{%- for rel in rels if (rel.get('from_entity') or '').startswith('fileName:') and (rel.get('to_entity') or '').startswith('fileName:') -%}{%- if loop.first -%}{{ rel.get('from_entity')[9:] }}{%- endif -%}{%- endfor -%}{%- endset -%}
+          {%- set named_procs = procs | selectattr('properties.process_name', 'defined') | list -%}
+          {%- set children = (named_procs | selectattr('properties.process_name', '==', child_name | string) | list) if child_name else [] -%}
+          {%- set child = children[0] if children | length > 0 else (procs[0] if procs | length > 0 else {}) -%}
+          {%- set parents = (named_procs | selectattr('properties.process_name', '==', parent_name | string) | reject('sameas', child) | list) if parent_name else [] -%}
+          {%- set parent = parents[0] if parents | length > 0 else {} -%}
+          {%- set executed_files = (files | selectattr('properties.file_name', 'defined') | selectattr('properties.file_name', '==', child_name | string) | list) if child_name else [] -%}
+          {%- set file = executed_files[0] if executed_files | length > 0 else (files[0] if files | length > 0 else {}) -%}
+          {{- '' ~ ({'process': child.get('properties', {}), 'parent': parent.get('properties', {}), 'file': file.get('properties', {}), 'has_file': (files | length > 0)} | tojson) -}}
+        output_field: message
+
   - name: set_detection_fields
   - name: set_severity_fields
   - name: set_threat_fields
@@ -67,6 +92,9 @@ stages:
           sophos.fusion.engine.name: "{{parsed_event.message.metadata.engine.name}}"
           sophos.fusion.engine.version: "{{parsed_event.message.metadata.engine.version}}"
           sophos.fusion.events_count: "{{parsed_event.message.events_metadata.total_events}}"
+          sophos.fusion.origin: "{{parsed_event.message.metadata.origin}}"
+          sophos.fusion.visibility: "{{parsed_event.message.visibility}}"
+          sophos.fusion.parent_tenant_id: "{{parsed_event.message.parent_tenant_id}}"
 
       - set:
           sophos.fusion.event_ids: "{{parsed_event.message.event_ids | default([], true) | map(attribute='id') | list}}"
@@ -116,6 +144,10 @@ stages:
         filter: "{{parsed_event.message.enrichment_details | default([], true) | selectattr('mitre_attack_info', 'defined') | selectattr('mitre_attack_info.tactics', 'defined') | list | length > 0}}"
 
       - set:
+          threat.technique.reference: "{{parsed_event.message.enrichment_details | default([], true) | selectattr('mitre_attack_info', 'defined') | selectattr('mitre_attack_info.url', 'defined') | map(attribute='mitre_attack_info.url') | select | unique | list}}"
+        filter: "{{parsed_event.message.enrichment_details | default([], true) | selectattr('mitre_attack_info', 'defined') | selectattr('mitre_attack_info.url', 'defined') | map(attribute='mitre_attack_info.url') | select | list | length > 0}}"
+
+      - set:
           threat.technique.id: "{{parsed_event.message.attack_technique_ids}}"
         filter: "{{parsed_event.message.attack_technique_ids | default([], true) | length > 0}}"
 
@@ -132,6 +164,10 @@ stages:
           host.hostname: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.hostname}}"
           host.os.full: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.os}}"
           host.architecture: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.os_arch}}"
+
+          # sensor (agent) of the same host entity
+          agent.id: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.sensor_id}}"
+          agent.type: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first).properties.sensor_type}}"
 
       # MAC address of the same host entity as the other host.* fields
       - set:
@@ -150,12 +186,55 @@ stages:
           host.name: "{% for entity in parsed_event.message.entities.entities if entity.startswith('hostName:') %}{% if loop.first %}{{entity[9:]}}{% endif %}{% endfor %}"
         filter: "{{not final.get('host', {}).get('name') and 'hostName:' in (parsed_event.message.entities.entities | default([], true) | join('|'))}}"
 
+      # OS family of the host entity (ECS expected values only), from an `OS_<FAMILY>` enum (e.g. `OS_WINDOWS`)
+      # or from a free-text OS name (e.g. `Windows 11 Enterprise`)
+      - set:
+          host.os.type: >
+            {%- set os = (((((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityHost') | list)) | first | default({})).get('properties', {}).get('os') or '') | string) -%}
+            {%- set name = (os[3:] if os.startswith('OS_') else os) | lower -%}
+            {%- if name in ['android', 'ios', 'linux', 'macos', 'unix', 'windows'] -%}{{ name }}
+            {%- elif name.startswith('windows') -%}windows
+            {%- elif name.startswith('macos') or name.startswith('mac os') -%}macos
+            {%- elif 'linux' in name -%}linux
+            {%- endif -%}
+
+      # IP addresses of the host, given as entity strings (`hostNameAndHostIpAddress:<hostname>:<ip>`)
+      - set:
+          host.ip: >
+            {%- set prefix = 'hostNameAndHostIpAddress:' ~ final.host.name ~ ':' -%}
+            {%- set ips = [] -%}
+            {%- for entity in parsed_event.message.entities.entities | default([], true) -%}
+              {%- if entity is string and entity.startswith(prefix) and entity[prefix | length:] not in ips -%}
+                {%- set _ = ips.append(entity[prefix | length:]) -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if ips | length > 0 -%}{{ ips }}{%- endif -%}
+        filter: "{{final.get('host', {}).get('name') and 'hostNameAndHostIpAddress:' in (parsed_event.message.entities.entities | default([], true) | join('|'))}}"
+
+      # Sophos classifications (PRIVATE, PUBLIC, LOCAL...) of the host IP addresses, without duplicates
+      - set:
+          sophos.fusion.host.ip_classifications: >
+            {%- set classifications = [] -%}
+            {%- for entity in (parsed_event.message.source_entities | default([], true)) + (parsed_event.message.target_entities | default([], true)) -%}
+              {%- if entity.properties.__typename == 'EntityIpAddress' and entity.properties.get('ip_address') in (final.get('host', {}).get('ip') or []) and entity.properties.get('ip_classification') and entity.properties.get('ip_classification') not in classifications -%}
+                {%- set _ = classifications.append(entity.properties.get('ip_classification')) -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if classifications | length > 0 -%}{{ classifications }}{%- endif -%}
+
   set_user_fields:
     actions:
       - set:
           user.id: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list)) | first).properties.user_id}}"
           user.name: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list)) | first).properties.user_name}}"
           user.domain: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list)) | first).properties.domain_name}}"
+
+      # domain of the same user entity, from its down-level logon name (`DOMAIN\user`) when no domain name is sent
+      - set:
+          user.domain: >
+            {%- set original = (((((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list)) | first | default({})).get('properties', {}).get('original_user_name') or '') | string) -%}
+            {%- if original.count('\\') == 1 -%}{{ original.split('\\')[0] }}{%- endif -%}
+        filter: "{{final.get('user', {}).get('name') and not final.get('user', {}).get('domain')}}"
 
       - set:
           user.name: "{{parsed_event.message.combined_username}}"
@@ -166,6 +245,11 @@ stages:
           user.name: "{% for entity in parsed_event.message.entities.entities if entity.startswith('userName:') %}{% if loop.first %}{{entity[9:]}}{% endif %}{% endfor %}"
         filter: "{{not final.get('user', {}).get('name') and 'userName:' in (parsed_event.message.entities.entities | default([], true) | join('|'))}}"
 
+      # target user, when the detection gives both a source and a target user (e.g. `sourceUserName:<a> authAs targetUserName:<b>`)
+      - set:
+          user.target.name: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | first).properties.user_name}}"
+        filter: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list | length > 0) and (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityUser') | list | length > 0)}}"
+
       # email addresses: the source entities are the senders, the target entities the recipients
       - set:
           email.from.address: "{{parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityEmailAddress') | map(attribute='properties.email_address') | list}}"
@@ -175,16 +259,17 @@ stages:
           email.to.address: "{{parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityEmailAddress') | map(attribute='properties.email_address') | list}}"
         filter: "{{parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityEmailAddress') | list | length > 0}}"
 
-  # IP addresses: the source entities are the source, the target entities the destination
+  # IP addresses: the source entities are the source, the target entities the destination;
+  # the host's own IP addresses (host.ip) are not a network source or destination, so they are left out
   set_network_fields:
     actions:
       - set:
-          source.ip: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_address}}"
-          source.geo.country_iso_code: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_geo_country_code}}"
-          source.geo.city_name: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_geo_city_name}}"
-          destination.ip: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_address}}"
-          destination.geo.country_iso_code: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_geo_country_code}}"
-          destination.geo.city_name: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | first).properties.ip_geo_city_name}}"
+          source.ip: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_address}}"
+          source.geo.country_iso_code: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_geo_country_code}}"
+          source.geo.city_name: "{{(parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_geo_city_name}}"
+          destination.ip: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_address}}"
+          destination.geo.country_iso_code: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_geo_country_code}}"
+          destination.geo.city_name: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityIpAddress') | rejectattr('properties.ip_address', 'in', final.get('host', {}).get('ip') or []) | first).properties.ip_geo_city_name}}"
           destination.domain: "{{(parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityDomainName') | first).properties.domain_name}}"
 
       - set:
@@ -211,34 +296,61 @@ stages:
   set_process_and_file_fields:
     actions:
       - set:
-          process.pid: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.process_id}}"
-          process.name: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.process_name}}"
-          process.executable: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.process_image_path}}"
-          process.entity_id: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.process_uuid}}"
-          process.hash.md5: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.hash_md5}}"
-          process.hash.sha1: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.hash_sha1}}"
-          process.hash.sha256: "{{(((parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list) + (parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityProcess') | list)) | first).properties.hash_sha256}}"
+          process.name: "{{resolved_entities.message.process.process_name}}"
+          process.executable: "{{resolved_entities.message.process.process_image_path}}"
+          process.entity_id: "{{resolved_entities.message.process.process_uuid}}"
+          process.hash.md5: "{{resolved_entities.message.process.hash_md5}}"
+          process.hash.sha1: "{{resolved_entities.message.process.hash_sha1}}"
+          process.hash.sha256: "{{resolved_entities.message.process.hash_sha256}}"
+
+      # the process id may be suffixed with the process start time (`<pid>:<start_time>`)
+      - set:
+          process.pid: "{{(resolved_entities.message.process.get('process_id') | string).split(':') | first}}"
+        filter: "{{(resolved_entities.message.process.get('process_id') | string).split(':')[0].isdigit()}}"
+
+      # fallback on the correlation id (`<host_id>:<pid>:<start_time>`) of the same process entity
+      - set:
+          process.entity_id: "{{resolved_entities.message.process.process_correlation_id}}"
+        filter: "{{not final.get('process', {}).get('entity_id') and resolved_entities.message.process.get('process_correlation_id') is not none}}"
+
+      # parent process, only known from an execution relationship between the entities
+      - set:
+          process.parent.name: "{{resolved_entities.message.parent.process_name}}"
+          process.parent.executable: "{{resolved_entities.message.parent.process_image_path}}"
+          process.parent.entity_id: "{{resolved_entities.message.parent.process_uuid}}"
+          process.parent.hash.md5: "{{resolved_entities.message.parent.hash_md5}}"
+          process.parent.hash.sha1: "{{resolved_entities.message.parent.hash_sha1}}"
+          process.parent.hash.sha256: "{{resolved_entities.message.parent.hash_sha256}}"
 
       - set:
-          file.name: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.file_name}}"
-          file.path: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.file_path}}"
-          file.size: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.file_size}}"
-          file.hash.md5: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.hash_md5}}"
-          file.hash.sha1: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.hash_sha1}}"
-          file.hash.sha256: "{{(((parsed_event.message.target_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list) + (parsed_event.message.source_entities | default([], true) | selectattr('properties.__typename', '==', 'EntityFile') | list)) | first).properties.hash_sha256}}"
+          process.parent.pid: "{{(resolved_entities.message.parent.get('process_id') | string).split(':') | first}}"
+        filter: "{{(resolved_entities.message.parent.get('process_id') | string).split(':')[0].isdigit()}}"
 
-      # file hash entities, when no typed file entity gives the hash
+      - set:
+          process.parent.entity_id: "{{resolved_entities.message.parent.process_correlation_id}}"
+        filter: "{{not final.get('process', {}).get('parent', {}).get('entity_id') and resolved_entities.message.parent.get('process_correlation_id') is not none}}"
+
+      # all the file.* fields come from the same file entity
+      - set:
+          file.name: "{{resolved_entities.message.file.file_name}}"
+          file.path: "{{resolved_entities.message.file.file_path}}"
+          file.size: "{{resolved_entities.message.file.file_size}}"
+          file.hash.md5: "{{resolved_entities.message.file.hash_md5}}"
+          file.hash.sha1: "{{resolved_entities.message.file.hash_sha1}}"
+          file.hash.sha256: "{{resolved_entities.message.file.hash_sha256}}"
+
+      # file hash entities, only when no typed file entity is sent (the hashes could belong to another file)
       - set:
           file.hash.sha256: "{% for entity in (parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true)) if entity.properties.__typename == 'EntityFileHash' and (entity.properties.hash_type | lower) == 'sha256' %}{% if loop.first %}{{entity.properties.hash_value}}{% endif %}{% endfor %}"
-        filter: "{{not final.get('file', {}).get('hash', {}).get('sha256') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'sha256') | list | length > 0}}"
+        filter: "{{not resolved_entities.message.has_file and not final.get('file', {}).get('hash', {}).get('sha256') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'sha256') | list | length > 0}}"
 
       - set:
           file.hash.sha1: "{% for entity in (parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true)) if entity.properties.__typename == 'EntityFileHash' and (entity.properties.hash_type | lower) == 'sha1' %}{% if loop.first %}{{entity.properties.hash_value}}{% endif %}{% endfor %}"
-        filter: "{{not final.get('file', {}).get('hash', {}).get('sha1') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'sha1') | list | length > 0}}"
+        filter: "{{not resolved_entities.message.has_file and not final.get('file', {}).get('hash', {}).get('sha1') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'sha1') | list | length > 0}}"
 
       - set:
           file.hash.md5: "{% for entity in (parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true)) if entity.properties.__typename == 'EntityFileHash' and (entity.properties.hash_type | lower) == 'md5' %}{% if loop.first %}{{entity.properties.hash_value}}{% endif %}{% endfor %}"
-        filter: "{{not final.get('file', {}).get('hash', {}).get('md5') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'md5') | list | length > 0}}"
+        filter: "{{not resolved_entities.message.has_file and not final.get('file', {}).get('hash', {}).get('md5') and ((parsed_event.message.target_entities | default([], true)) + (parsed_event.message.source_entities | default([], true))) | selectattr('properties.__typename', '==', 'EntityFileHash') | map(attribute='properties.hash_type') | map('lower') | select('equalto', 'md5') | list | length > 0}}"
 
   set_other_entity_fields:
     actions:
