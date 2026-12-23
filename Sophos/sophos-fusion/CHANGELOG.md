@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-23
+
+### Added
+
+- Parse new ECS fields:
+  - `agent.id`: map from raw field `EntityHost.sensor_id`
+  - `agent.type`: map from raw field `EntityHost.sensor_type`
+  - `host.ip`: map from raw field `entities.entities`, from the `hostNameAndHostIpAddress:<host>:<ip>` values of the host
+  - `host.os.type`: map from raw field `EntityHost.os`, normalized to the ECS OS family (`OS_WINDOWS` or `Windows 11 Enterprise` become `windows`)
+  - `process.parent.entity_id`: map from raw field `EntityProcess.process_uuid` of the executing process, or from `EntityProcess.process_correlation_id` when no UUID is sent, when the detection gives an `executes` relationship between two files
+  - `process.parent.executable`: map from raw field `EntityProcess.process_image_path` of the executing process, when the detection gives an `executes` relationship between two files
+  - `process.parent.hash.md5`: map from raw field `EntityProcess.hash_md5` of the executing process, when the detection gives an `executes` relationship between two files
+  - `process.parent.hash.sha1`: map from raw field `EntityProcess.hash_sha1` of the executing process, when the detection gives an `executes` relationship between two files
+  - `process.parent.hash.sha256`: map from raw field `EntityProcess.hash_sha256` of the executing process, when the detection gives an `executes` relationship between two files
+  - `process.parent.name`: map from raw field `EntityProcess.process_name` of the executing process, when the detection gives an `executes` relationship between two files
+  - `process.parent.pid`: map from raw field `EntityProcess.process_id` of the executing process, without the start time suffix, when the detection gives an `executes` relationship between two files
+  - `threat.technique.reference`: map from raw field `enrichment_details[].mitre_attack_info.url`
+  - `user.target.name`: map from raw field `EntityUser.user_name` of the target user, when the detection also gives a source user
+- Parse new custom fields:
+  - `sophos.fusion.host.ip_classifications`: map from raw field `EntityIpAddress.ip_classification` of the host IP addresses, without duplicates
+  - `sophos.fusion.origin`: map from raw field `metadata.origin`
+  - `sophos.fusion.parent_tenant_id`: map from raw field `parent_tenant_id`
+  - `sophos.fusion.visibility`: map from raw field `visibility`
+- Add tests for process detections and an authentication detection on endpoints
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `process.entity_id`: fall back on raw field `EntityProcess.process_correlation_id` when `process_uuid` is not sent
+  - `user.domain`: fall back on the domain part of raw field `EntityUser.original_user_name` (`DOMAIN\user`) when `domain_name` is not sent
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `destination.ip`: exclude the IP addresses of the host itself, now in `host.ip` (same for the geolocation fields)
+  - `file.hash.md5`: take the hash from the same file entity as `file.name`, and fall back on the `EntityFileHash` entities only when no file entity is sent
+  - `file.hash.sha1`: take the hash from the same file entity as `file.name`, and fall back on the `EntityFileHash` entities only when no file entity is sent
+  - `file.hash.sha256`: take the hash from the same file entity as `file.name`, and fall back on the `EntityFileHash` entities only when no file entity is sent
+  - `file.name`: take the executed file when the detection gives an `executes` relationship between two files
+  - `file.path`: take the executed file when the detection gives an `executes` relationship between two files
+  - `file.size`: take the executed file when the detection gives an `executes` relationship between two files
+  - `process.entity_id`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.executable`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.hash.md5`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.hash.sha1`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.hash.sha256`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.name`: take the executed process when the detection gives an `executes` relationship between two files
+  - `process.pid`: keep the PID when raw field `process_id` is suffixed with the process start time (`<pid>:<start_time>`)
+  - `source.ip`: exclude the IP addresses of the host itself, now in `host.ip` (same for the geolocation fields)
+
 ## [1.0.0] - 2026-11-30
 
 ### Added
