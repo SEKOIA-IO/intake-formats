@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#MISE description="Validate changes"
+
+. .mise/tasks/helpers.sh
+
+check_base_ref
+warn_untracked_files
+
+# Validate tests, smart-descriptions files, metadata
+info "Validate tests, smart-descriptions files and metadata"
+
+uv run utils/linter.py check --changes
+
+check_for_error "Linting issues detected. Please fix" $?
+
+# Validate parsers
+info "Validate parser(s)"
+
+failure=0
+while IFS= read -r -d '' parser; do
+  case "$parser" in
+  *ingest/parser.yml)
+    prettier --check "$parser";
+    failure=$((failure+$?))
+    ;;
+  esac
+done < <(changed_files)
+
+check_for_error "Linting issues detected in parsers. Please fix" $failure
+
+# Validate the compliance
+info "Check the changes against compliances"
+
+uv run python utils/checks --changes --ignore_event_fieldset_errors --ignore_missing_parsers --ignore_missing_tests --ignore_empty_descriptions
+
+check_for_error "Some changes are not compliant. Please fix" $?
+
+# Execute the tests against changes
+info "Check the tests"
+
+# Without any changed format, `--changes` would select every format
+if changed_paths | grep -qE '^utils/(conftest|test_formats)\.py$' \
+  || changed_paths | grep -vE '^(doc/|utils/|\.)' | grep -qE '^[^/]+/[^/]+/'; then
+  uv run pytest utils/test_formats.py --changes -vv
+
+  check_for_error "Some tests have failed. Please fix" $?
+else
+  echo "No changed format to test"
+fi
