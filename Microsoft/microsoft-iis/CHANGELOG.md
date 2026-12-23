@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 2026-12-22 - 1.1.0
+
+### Changed
+
+- Parse the fixed columns separately from the request so that requests containing commas or `, ` (e.g. exploitation attempts) are no longer truncated in `url.path`
+
+### Added
+
+- Preserve the raw request portion (target and parameters) in `microsoft.iis.request`
+- Map the request parameters to `url.query`
+- Add tests for an exploitation attempt and a request containing separators
+
 ## 2023-12-01 - 1.0.0
 
 ### Added

@@ -1,29 +1,31 @@
 name: microsoft-iis
 ignored_values: ["-"]
 pipeline:
+  # The IIS log file format separates columns with ", " and ends each record with ",".
+  # The first 13 columns never contain this separator, but the requested URI (target)
+  # and its parameters may (e.g. exploitation attempts). Anchor the fixed columns and
+  # keep the request portion untouched, then split it on its last separator.
   - name: parse_message
     external:
-      name: dsv.parse-dsv
+      name: grok.match
       properties:
-        input_field: '{{original.message.replace(", ", ",")}}'
+        input_field: "{{original.message}}"
         output_field: message
-        columnnames:
-          - client_ip
-          - user_name
-          - date
-          - time
-          - service_and_instance
-          - server_name
-          - server_ip
-          - event_duration
-          - client_bytes
-          - server_bytes
-          - http_response_code
-          - windows_status_code
-          - http_request_method
-          - url_path
-          - parameters
-        delimiter: ","
+        pattern: "^%{FIELD:client_ip}, %{FIELD:user_name}, %{FIELD:date}, %{FIELD:time}, %{FIELD:service_and_instance}, %{FIELD:server_name}, %{FIELD:server_ip}, %{FIELD:event_duration}, %{FIELD:client_bytes}, %{FIELD:server_bytes}, %{FIELD:http_response_code}, %{FIELD:windows_status_code}, %{FIELD:http_request_method}, %{REQUEST:request},\\s*$"
+        custom_patterns:
+          FIELD: "[^,]*"
+          REQUEST: "(?s:.*)"
+
+  - name: parse_request
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{parse_message.message.request}}"
+        output_field: message
+        pattern: "^%{URL_PATH:url_path}, %{PARAMETERS:parameters}$"
+        custom_patterns:
+          URL_PATH: "(?s:.*)"
+          PARAMETERS: "[^ ]*"
 
   - name: parse_datetime
     external:
@@ -53,4 +55,6 @@ stages:
           server.bytes: "{{parse_message.message.server_bytes}}"
           http.response.status_code: "{{parse_message.message.http_response_code}}"
           http.request.method: "{{parse_message.message.http_request_method}}"
-          url.path: "{{parse_message.message.url_path}}"
+          microsoft.iis.request: "{{parse_message.message.request}}"
+          url.path: "{{parse_request.message.url_path}}"
+          url.query: "{{parse_request.message.parameters}}"
