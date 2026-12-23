@@ -23,9 +23,9 @@ pipeline:
   # Normalise both syntaxes into one flat record whose keys are lowercased and stripped of spaces
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
   # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The message is split on ` = {`, and a
-  # split is a field boundary when the braces before it are balanced, so values such as `{a = {b}}` are kept whole, or
-  # when it follows a `}` and a known Commvault label, so a literal unmatched brace in a value does not swallow the
-  # next fields.
+  # split is a field boundary when the braces before it are balanced, so values such as `{a = {b}}` are kept whole.
+  # Only when the message has an unmatched brace (e.g. in a restore path), a split that follows a `}` and a known
+  # Commvault label is also a boundary, so that brace does not swallow the next fields.
   # The label of each pair is the text after the last `}` before the boundary (multiword labels are kept, and pairs
   # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
@@ -47,11 +47,12 @@ pipeline:
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
           {%- set labels = ['opid', 'audittime', 'severitylevel', 'username', 'user', 'operation', 'details', 'eventid', 'occurrencetime', 'eventseverity', 'computer', 'program', 'eventcode', 'description', 'alertid', 'alertname', 'alertseverity', 'alerttime', 'detectedtime', 'jobid', 'alertdescription', 'commcellname', 'companyname', 'utctimestamp', 'severity'] -%}
+          {%- set unbalanced = raw.count('{') != raw.count('}') -%}
           {%- set bounds -%}
           {%- for part in parts[1:] -%}
           {%- set before = ' = {'.join(parts[:loop.index]) -%}
           {%- set prev = parts[loop.index0] -%}
-          {%- set known = loop.index > 1 and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
+          {%- set known = unbalanced and loop.index > 1 and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
           {{ loop.index ~ ',' if (before.count('{') == before.count('}') or known) else '' }}
           {%- endfor -%}
           {%- endset -%}
@@ -286,10 +287,9 @@ pipeline:
       properties:
         input_field: >-
           {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
-          {%- set failed = 'failed login' in text or 'login failed' in text or 'login failure' in text or 'failed to log' in text or 'unsuccessful login' in text or 'login unsuccessful' in text or 'failed logon' in text or 'logon failed' in text -%}
-          {%- set rest = text | replace('unsuccessful login', '') | replace('unsuccessful logon', '') | replace('not logged in', '') -%}
-          {%- set succeeded = 'logged in' in rest or 'login success' in rest or 'successful login' in rest or 'logon success' in rest or 'successful logon' in rest -%}
-          {%- set auth = failed or succeeded or 'login' in text or 'logon' in text or 'log in' in text -%}
+          {%- set failed = text | re_search('(^|[^a-z0-9_])((failed|unsuccessful) log(in|on)|log(in|on) (failed|failure|unsuccessful)|failed to log[ -]?(in|on))([^a-z0-9_]|$)') -%}
+          {%- set succeeded = text | replace('not logged in', '') | re_search('(^|[^a-z0-9_])(logged (in|on)|log(in|on) success(ful)?|successful log(in|on))([^a-z0-9_]|$)') -%}
+          {%- set auth = failed or succeeded or (text | re_search('(^|[^a-z0-9_])log[ -]?(in|on)([^a-z0-9_]|$)')) -%}
           {{ 'none' if not auth else ('failure' if failed and not succeeded else ('success' if succeeded and not failed else 'unknown')) }}
         output_field: message
         pattern: "%{WORD:result}"
