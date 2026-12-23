@@ -23,7 +23,9 @@ pipeline:
   # Normalise both syntaxes into one flat record whose keys are lowercased and stripped of spaces
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
   # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The message is split on ` = {`, and a
-  # split is a field boundary only when the braces before it are balanced, so values such as `{a = {b}}` are kept whole.
+  # split is a field boundary when the braces before it are balanced, so values such as `{a = {b}}` are kept whole, or
+  # when it follows a `}` and a known Commvault label, so a literal unmatched brace in a value does not swallow the
+  # next fields.
   # The label of each pair is the text after the last `}` before the boundary (multiword labels are kept, and pairs
   # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
@@ -44,10 +46,13 @@ pipeline:
           {%- set raw = (syslog_body.message.body if (syslog_body is defined and syslog_body.message is defined and syslog_body.message.body is defined) else original.message).strip() -%}
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
+          {%- set labels = ['opid', 'audittime', 'severitylevel', 'username', 'user', 'operation', 'details', 'eventid', 'occurrencetime', 'eventseverity', 'computer', 'program', 'eventcode', 'description', 'alertid', 'alertname', 'alertseverity', 'alerttime', 'detectedtime', 'jobid', 'alertdescription', 'commcellname', 'companyname', 'utctimestamp', 'severity'] -%}
           {%- set bounds -%}
           {%- for part in parts[1:] -%}
           {%- set before = ' = {'.join(parts[:loop.index]) -%}
-          {{ loop.index ~ ',' if before.count('{') == before.count('}') else '' }}
+          {%- set prev = parts[loop.index0] -%}
+          {%- set known = loop.index > 1 and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
+          {{ loop.index ~ ',' if (before.count('{') == before.count('}') or known) else '' }}
           {%- endfor -%}
           {%- endset -%}
           {%- set bounds = bounds.split(',')[:-1] | map('int') | list -%}
@@ -273,6 +278,21 @@ pipeline:
         input_field: "{{record.message.alertdescription or record.message.description}}"
         output_field: alert
         pattern: '^.*?\bUser \[(?:%{DATA:user_domain}\\)?%{DATA:user_name}\].*$'
+  # Login alerts: `none` (not about authentication), `failure`, `success`, or `unknown` (mixed or unreported result)
+  - name: alert_login
+    filter: "{{record_type.message.name == 'alert'}}"
+    external:
+      name: grok.match
+      properties:
+        input_field: >-
+          {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
+          {%- set failed = 'failed login' in text or 'login failed' in text or 'login failure' in text or 'failed to log' in text or 'unsuccessful login' in text or 'login unsuccessful' in text or 'failed logon' in text or 'logon failed' in text -%}
+          {%- set rest = text | replace('unsuccessful login', '') | replace('unsuccessful logon', '') | replace('not logged in', '') -%}
+          {%- set succeeded = 'logged in' in rest or 'login success' in rest or 'successful login' in rest or 'logon success' in rest or 'successful logon' in rest -%}
+          {%- set auth = failed or succeeded or 'login' in text or 'logon' in text or 'log in' in text -%}
+          {{ 'none' if not auth else ('failure' if failed and not succeeded else ('success' if succeeded and not failed else 'unknown')) }}
+        output_field: message
+        pattern: "%{WORD:result}"
   - name: parsed_alert_url
     filter: "{{record_type.message.name == 'alert'}}"
     external:
@@ -420,19 +440,11 @@ stages:
       - set:
           event.category: ["authentication"]
           event.type: ["start"]
-        filter: >-
-          {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
-          {{ true if 'login' in text else false }}
-      # Login outcome: only when the alert reports a single result (failed or successful), otherwise left unset
+        filter: "{{true if alert_login.message.result != 'none' else false}}"
+      # Login outcome: only when the alert reports a single result, otherwise left unset
       - set:
-          event.outcome: >-
-            {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
-            {%- set failed = 'failed login' in text or 'login failed' in text or 'login failure' in text or 'failed to log' in text -%}
-            {%- set succeeded = 'logged in' in text or 'login success' in text or 'successful login' in text -%}
-            {{ 'failure' if failed and not succeeded else ('success' if succeeded and not failed else '') }}
-        filter: >-
-          {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
-          {{ true if 'login' in text else false }}
+          event.outcome: "{{alert_login.message.result}}"
+        filter: "{{true if alert_login.message.result in ['failure', 'success'] else false}}"
       - set:
           event.category: ["intrusion_detection"]
           event.type: ["info"]
@@ -444,4 +456,4 @@ stages:
           event.type: ["info"]
         filter: >-
           {%- set name = (record.message.alertname or '') | lower -%}
-          {{ true if not ('login' in name or 'login' in (record.message.alertdescription or record.message.description or '') | lower or 'AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
+          {{ true if not (alert_login.message.result != 'none' or 'AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
