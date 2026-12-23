@@ -22,8 +22,9 @@ pipeline:
 
   # Normalise both syntaxes into one flat record whose keys are lowercased and stripped of spaces
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
-  # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The pairs are split on ` = {`:
-  # the label of each pair is the text after the last `}` of the previous chunk (multiword labels are kept, and pairs
+  # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The message is split on ` = {`, and a
+  # split is a field boundary only when the braces before it are balanced, so values such as `{a = {b}}` are kept whole.
+  # The label of each pair is the text after the last `}` before the boundary (multiword labels are kept, and pairs
   # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
   - name: record
@@ -43,10 +44,18 @@ pipeline:
           {%- set raw = (syslog_body.message.body if (syslog_body is defined and syslog_body.message is defined and syslog_body.message.body is defined) else original.message).strip() -%}
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
-          {
+          {%- set bounds -%}
           {%- for part in parts[1:] -%}
-          {%- set label = parts[loop.index0].rsplit('}', 1)[-1] if loop.index0 > 0 else parts[0] -%}
-          {{ label | lower | replace(' ', '') | trim | tojson }}:{{ part.rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
+          {%- set before = ' = {'.join(parts[:loop.index]) -%}
+          {{ loop.index ~ ',' if before.count('{') == before.count('}') else '' }}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set bounds = bounds.split(',')[:-1] | map('int') | list -%}
+          {
+          {%- for start in bounds -%}
+          {%- set end = parts | length if loop.last else bounds[loop.index] -%}
+          {%- set label = parts[start - 1].rsplit('}', 1)[-1] if start > 1 else parts[0] -%}
+          {{ label | lower | replace(' ', '') | trim | tojson }}:{{ ' = {'.join(parts[start:end]).rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
           {%- endfor -%}
           }
           {%- endif -%}
@@ -67,15 +76,15 @@ pipeline:
         pattern: "%{WORD:name}"
 
   - name: parsed_utc_timestamp
-    filter: "{{true if record.message.utctimestamp else false}}"
+    filter: "{{true if (record.message.utctimestamp or '').isdigit() else false}}"
     external:
       name: date.parse
       properties:
         input_field: "{{record.message.utctimestamp}}"
         output_field: datetime
-        format: "%s"
+        format: timestamp
   - name: parsed_local_time
-    filter: "{{true if (not record.message.utctimestamp and (record.message.audittime or record.message.occurrencetime or record.message.alerttime or record.message.detectedtime)) else false}}"
+    filter: "{{true if (not (record.message.utctimestamp or '').isdigit() and (record.message.audittime or record.message.occurrencetime or record.message.alerttime or record.message.detectedtime)) else false}}"
     external:
       name: date.parse
       properties:
@@ -335,10 +344,15 @@ stages:
           commvault.commcell.audit.login_interface: "{{parsed_details_interface.details.interface}}"
       - set:
           user.domain: "{{parsed_details_user_split.user.domain}}"
-        filter: "{{true if (not (record.message.username or record.message.user) or not parsed_user.user.domain) and parsed_details_user_split.user.domain else false}}"
+        filter: "{{true if parsed_details_user_split.user.domain and (not (record.message.username or record.message.user) or (not parsed_user.user.domain and ((parsed_user.user.name or '') | lower) == ((parsed_details_user_split.user.name or '') | lower))) else false}}"
       - set:
           user.name: "{{parsed_details_user_split.user.name}}"
         filter: "{{true if not (record.message.username or record.message.user) and parsed_details_user_split.user.name else false}}"
+      # Locked account: when an actor is given in Username, the account named in the details is the target
+      - set:
+          user.target.domain: "{{parsed_details_user_split.user.domain}}"
+          user.target.name: "{{parsed_details_user_split.user.name}}"
+        filter: "{{true if (record.message.operation or '') | lower == 'user account locked' and (record.message.username or record.message.user) and parsed_details_user_split.user.name and ((parsed_user.user.name or '') | lower) != ((parsed_details_user_split.user.name or '') | lower) else false}}"
       - set:
           source.ip: "{{parsed_details_host.details.host}}"
         filter: "{{parsed_details_host.details.host | is_ipaddress}}"
@@ -347,6 +361,7 @@ stages:
         filter: "{{true if (parsed_details_host.details.host and not parsed_details_host.details.host | is_ipaddress) else false}}"
       - set:
           source.address: "{{parsed_details_machine.details.machine}}"
+          source.ip: "{{parsed_details_machine.details.machine if parsed_details_machine.details.machine | is_ipaddress else ''}}"
         filter: "{{true if (parsed_details_machine.details.machine and not parsed_details_host.details.host) else false}}"
 
   set_event_fields:
@@ -366,7 +381,7 @@ stages:
         filter: "{{'failed' in (record.message.description or '') | lower or 'killed' in (record.message.description or '') | lower}}"
       - set:
           event.outcome: "success"
-        filter: "{{'completed' in (record.message.description or '') | lower and 'error' not in (record.message.description or '') | lower and 'failed' not in (record.message.description or '') | lower}}"
+        filter: "{{'completed' in (record.message.description or '') | lower and 'error' not in (record.message.description or '') | lower and 'failed' not in (record.message.description or '') | lower and 'killed' not in (record.message.description or '') | lower}}"
 
   set_alert_fields:
     actions:
@@ -390,8 +405,10 @@ stages:
           commvault.commcell.anomaly.deleted_files: "{{(parsed_alert_hidden_kv.message.DeletedFileCount or '') | replace('[', '') | replace(']', '')}}"
           event.reason: >-
             {%- set text = record.message.alertdescription or record.message.description or '' -%}
-            {%- set text = text.split('Description:', 1)[-1] if 'Event ID:' in text else text -%}
-            {%- set text = text.split('<span')[0].split('Please click')[0].split('#011')[0] -%}
+            {%- set wrapped = 'Event ID:' in text and 'Description:' in text -%}
+            {%- set text = text.split('Description:', 1)[-1] if wrapped else text -%}
+            {%- set text = text.split('<span', 1)[0].split('Please click', 1)[0] -%}
+            {%- set text = text.split('#011', 1)[0] if wrapped else text.replace('#011', ' ') -%}
             {{ text | replace('<html>', '') | replace('</html>', '') | replace('&lt;', '<') | replace('&gt;', '>') | replace('&amp;', '&') | trim }}
       - set:
           commvault.commcell.anomaly.type: >-
@@ -406,11 +423,16 @@ stages:
         filter: >-
           {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
           {{ true if 'login' in text else false }}
+      # Login outcome: only when the alert reports a single result (failed or successful), otherwise left unset
       - set:
-          event.outcome: "failure"
+          event.outcome: >-
+            {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
+            {%- set failed = 'failed login' in text or 'login failed' in text or 'login failure' in text or 'failed to log' in text -%}
+            {%- set succeeded = 'logged in' in text or 'login success' in text or 'successful login' in text -%}
+            {{ 'failure' if failed and not succeeded else ('success' if succeeded and not failed else '') }}
         filter: >-
           {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
-          {{ true if 'login' in text and 'fail' in text else false }}
+          {{ true if 'login' in text else false }}
       - set:
           event.category: ["intrusion_detection"]
           event.type: ["info"]
