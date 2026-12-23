@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `microsoft.defender.identity.type`: map from raw field `Type` for `IdentityInfo` events, to tell a user from a service account
+
 ## [1.0.14] - 2026-12-04
 
 ### Added
