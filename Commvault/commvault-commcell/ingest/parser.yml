@@ -10,12 +10,21 @@ pipeline:
         output_field: message
         raise_errors: false
 
+  # Syntax A: drop an optional syslog PRI/RFC 3164 header and an `AuditTrail:` / `Events:` / `Alerts:` prefix
+  - name: syslog_body
+    filter: "{{true if not original.message.strip().startswith('{') else false}}"
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message.strip()}}"
+        output_field: message
+        pattern: "^(?:<%{INT}>)?(?:%{SYSLOGTIMESTAMP} %{NOTSPACE} )?(?:(?:AuditTrail|Events|Alerts):\\s*)?%{GREEDYDATA:body}$"
+
   # Normalise both syntaxes into one flat record whose keys are lowercased and stripped of spaces
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
   # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The pairs are split on ` = {`:
   # the label of each pair is the text after the last `}` of the previous chunk (multiword labels are kept, and pairs
-  # with no separator are tolerated); for the first pair, only the last word is kept, which drops an optional
-  # `AuditTrail:` / `Events:` / `Alerts:` prefix or a syslog header.
+  # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
   - name: record
     external:
@@ -31,13 +40,13 @@ pipeline:
           {%- endfor -%}
           }
           {%- else -%}
-          {%- set raw = original.message.strip() -%}
+          {%- set raw = (syslog_body.message.body if (syslog_body is defined and syslog_body.message is defined and syslog_body.message.body is defined) else original.message).strip() -%}
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
           {
           {%- for part in parts[1:] -%}
-          {%- set label = parts[loop.index0].rsplit('}', 1)[-1] if loop.index0 > 0 else (parts[0].split() or [''])[-1] -%}
-          {{ label | lower | replace(' ', '') | tojson }}:{{ part.rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
+          {%- set label = parts[loop.index0].rsplit('}', 1)[-1] if loop.index0 > 0 else parts[0] -%}
+          {{ label | lower | replace(' ', '') | trim | tojson }}:{{ part.rsplit('}', 1)[0].strip() | tojson }}{{ '' if loop.last else ',' }}
           {%- endfor -%}
           }
           {%- endif -%}
@@ -142,7 +151,7 @@ pipeline:
           {%- set config_change = {'category': ['configuration'], 'type': ['change'], 'outcome': 'success'} -%}
           {%- set config_deletion = {'category': ['configuration'], 'type': ['deletion'], 'outcome': 'success'} -%}
           {%- set file_deletion = {'category': ['file'], 'type': ['deletion'], 'outcome': 'success'} -%}
-          {%- set file_access = {'category': ['file'], 'type': ['access'], 'outcome': 'success'} -%}
+          {%- set file_access = {'category': ['file'], 'type': ['info'], 'outcome': 'success'} -%}
           {%- set group_change = {'category': ['iam'], 'type': ['group', 'change'], 'outcome': 'success'} -%}
           {%- set mapping = {
             'login failed': auth_failure,
@@ -351,7 +360,7 @@ stages:
           host.name: "{{record.message.computer}}"
           commvault.commcell.event.id: "{{record.message.eventid}}"
           event.category: "{{ ['file'] if record.message.eventcode in ['19:1076', '19:1077'] else (['intrusion_detection'] if record.message.eventcode == '14:337' else ['host']) }}"
-          event.type: "{{ ['access'] if record.message.eventcode in ['19:1076', '19:1077'] else (['indicator'] if record.message.eventcode == '14:337' else ['info']) }}"
+          event.type: ["info"]
       - set:
           event.outcome: "failure"
         filter: "{{'failed' in (record.message.description or '') | lower or 'killed' in (record.message.description or '') | lower}}"
@@ -404,7 +413,7 @@ stages:
           {{ true if 'login' in text and 'fail' in text else false }}
       - set:
           event.category: ["intrusion_detection"]
-          event.type: ["indicator"]
+          event.type: ["info"]
         filter: >-
           {%- set name = (record.message.alertname or '') | lower -%}
           {{ true if ('AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
