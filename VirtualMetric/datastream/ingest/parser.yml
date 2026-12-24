@@ -1072,12 +1072,20 @@ stages:
         filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.s is mapping and parsed_event.message.target.process.s.h is mapping }}"
 
   # FortiGate traffic logs that reach Sekoia in CEF name their kind in the CEF category, such as
-  # "traffic:forward". They are network connections.
+  # "traffic:forward". They are network connections. FortiGate writes accept or deny for its decision,
+  # and any other action, such as close, says how a connection ended.
   fortigate_cef_traffic:
     actions:
       - set:
           event.category: ["network"]
           event.type: ["connection"]
+
+      - translate:
+        dictionary:
+          accept: ["connection", "allowed"]
+          deny: ["connection", "denied"]
+        mapping:
+          parsed_event.message.event.action: event.type
 
   # Older routes send ASIM's event type in event.type and no event.category. These are the
   # categories and types that the Sekoia pack sets. An event that has an ECS category list but still
@@ -1093,9 +1101,10 @@ stages:
           event.type: ["connection", "allowed"]
         filter: '{{ parsed_event.message.event.schema == "NetworkSession" and parsed_event.message.event.action == "Allow" }}'
 
+      # FortiGate allowed a connection that the client or the server reset.
       - set:
           event.type: ["connection", "denied"]
-        filter: '{{ parsed_event.message.event.schema == "NetworkSession" and parsed_event.message.event.action in ["Deny", "Drop", "Drop ICMP", "Reset", "Reset Source", "Reset Destination", "Reset Both"] }}'
+        filter: '{{ parsed_event.message.event.schema == "NetworkSession" and parsed_event.message.event.action in ["Deny", "Drop", "Drop ICMP", "Reset", "Reset Source", "Reset Destination", "Reset Both"] and not (parsed_event.message.dvc is mapping and parsed_event.message.dvc.original is mapping and parsed_event.message.dvc.original.action in ["client-rst", "server-rst"]) }}'
 
       - set:
           event.category: ["web"]
