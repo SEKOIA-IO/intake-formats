@@ -143,9 +143,9 @@ pipeline:
   - name: file_info
     filter: "{{json_event.message.log_type == 'file'}}"
 
-  # Must stay last: only used when no previous stage identified the user
+  # Must stay last: completes the user identified by the previous stages
   - name: user_info
-    filter: "{{not (final.get('user', {}).get('name') or final.get('user', {}).get('domain') or final.get('user', {}).get('id'))}}"
+    filter: "{{json_event.message.user != None or json_event.message.eventlog.user != None}}"
 
 stages:
   threat_info:
@@ -1317,16 +1317,41 @@ stages:
           host.ip: ["{{json_event.message.additional_info.ipaddress}}"]
         filter: "{{json_event.message.additional_info.ipaddress | is_ipaddress}}"
 
+  # The user object is only used when it does not contradict the user already identified,
+  # to avoid mixing the identities of two accounts. A domain alone does not identify a user.
   user_info:
     actions:
       - set:
           user.name: "{{json_event.message.user.name}}"
           user.domain: "{{json_event.message.user.domain}}"
           user.id: "{{json_event.message.user.identifier or json_event.message.user.sid}}"
-        filter: "{{json_event.message.user != None}}"
+        filter: >-
+          {{
+            json_event.message.user and (json_event.message.user.name or json_event.message.user.domain or json_event.message.user.identifier or json_event.message.user.sid)
+            and final.get('user', {}).get('name') in [None, '', '-', json_event.message.user.name]
+            and final.get('user', {}).get('domain') in [None, '', '-', json_event.message.user.domain]
+            and final.get('user', {}).get('id') in [None, '', '-', json_event.message.user.identifier or json_event.message.user.sid]
+            and (
+              final.get('user', {}).get('domain') in [None, '', '-']
+              or final.get('user', {}).get('name') not in [None, '', '-']
+              or final.get('user', {}).get('id') not in [None, '', '-']
+            )
+          }}
 
       - set:
           user.name: "{{json_event.message.eventlog.user.name}}"
           user.domain: "{{json_event.message.eventlog.user.domain}}"
           user.id: "{{json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid}}"
-        filter: "{{json_event.message.eventlog.user != None}}"
+        filter: >-
+          {{
+            json_event.message.eventlog.user and (json_event.message.eventlog.user.name or json_event.message.eventlog.user.domain or json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid)
+            and final.get('user', {}).get('name') in [None, '', '-', json_event.message.eventlog.user.name]
+            and final.get('user', {}).get('domain') in [None, '', '-', json_event.message.eventlog.user.domain]
+            and final.get('user', {}).get('id') in [None, '', '-', json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid]
+            and (
+              final.get('user', {}).get('domain') in [None, '', '-']
+              or final.get('user', {}).get('name') not in [None, '', '-']
+              or final.get('user', {}).get('id') not in [None, '', '-']
+            )
+            and not (json_event.message.user and (json_event.message.user.name or json_event.message.user.domain or json_event.message.user.identifier or json_event.message.user.sid))
+          }}

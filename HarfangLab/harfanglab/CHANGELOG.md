@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Parse the `user` object (raw fields `user` and `eventlog.user`) when no other raw field identifies the user:
+- Parse the `user` object (raw fields `user` and `eventlog.user`) when it does not contradict the user identified by other raw fields:
   - `user.domain`: map from raw field `domain`
   - `user.id`: map from raw field `identifier` (or `sid`)
   - `user.name`: map from raw field `name`
