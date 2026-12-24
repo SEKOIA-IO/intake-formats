@@ -5,7 +5,8 @@ name: virtualmetric-datastream
 # Events that DataStream normalized through Microsoft ASIM carry `event.schema_version`. ASIM keeps
 # some things in other fields than ECS does (the account that logged on is `destination.user`, and a
 # new process is `target.process`), so the `normalized_*` stages map those events one field at a
-# time. Every other event is copied field set by field set, as the Beats formats do.
+# time. Every other event is copied field set by field set, as the Beats formats do. `client`
+# and `server` go to `source` and `destination`, and `related` is left to Sekoia, which fills it in.
 #
 # Sekoia keeps the fields its taxonomy defines and drops the rest. The raw event stays in `message`.
 #
@@ -62,16 +63,14 @@ pipeline:
     filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.category is not defined or parsed_event.message.event.category is string or parsed_event.message.event.type is string) }}"
 
 stages:
-  # Events that are ECS already: copy each field set whole.
+  # Events that are ECS already: copy each field set whole, except for the few that need more care.
   ecs_fields:
     actions:
       - set:
           agent: "{{parsed_event.message.agent}}"
-          client: "{{parsed_event.message.client}}"
           cloud: "{{parsed_event.message.cloud}}"
           container: "{{parsed_event.message.container}}"
           data_stream: "{{parsed_event.message.data_stream}}"
-          destination: "{{parsed_event.message.destination}}"
           dll: "{{parsed_event.message.dll}}"
           dns: "{{parsed_event.message.dns}}"
           email: "{{parsed_event.message.email}}"
@@ -82,7 +81,6 @@ stages:
           host: "{{parsed_event.message.host}}"
           http: "{{parsed_event.message.http}}"
           labels: "{{parsed_event.message.labels}}"
-          log: "{{parsed_event.message.log}}"
           network: "{{parsed_event.message.network}}"
           observer: "{{parsed_event.message.observer}}"
           orchestrator: "{{parsed_event.message.orchestrator}}"
@@ -90,11 +88,8 @@ stages:
           package: "{{parsed_event.message.package}}"
           process: "{{parsed_event.message.process}}"
           registry: "{{parsed_event.message.registry}}"
-          related: "{{parsed_event.message.related}}"
           rule: "{{parsed_event.message.rule}}"
-          server: "{{parsed_event.message.server}}"
           service: "{{parsed_event.message.service}}"
-          source: "{{parsed_event.message.source}}"
           span: "{{parsed_event.message.span}}"
           tags: "{{parsed_event.message.tags}}"
           threat: "{{parsed_event.message.threat}}"
@@ -105,10 +100,23 @@ stages:
           user_agent: "{{parsed_event.message.user_agent}}"
           vulnerability: "{{parsed_event.message.vulnerability}}"
 
-      # DataStream writes an empty user object on events that have no user.
+      # An event that names its hosts only as client and server gives them to source and destination.
+      - set:
+          source: "{{parsed_event.message.source or parsed_event.message.client}}"
+          destination: "{{parsed_event.message.destination or parsed_event.message.server}}"
+
+      # log.syslog is Sekoia's own. The syslog host name is the one part of it that DataStream sends.
+      - set:
+          log.file.path: "{{parsed_event.message.log.file.path}}"
+          log.hostname: "{{parsed_event.message.log.syslog.hostname}}"
+          log.level: "{{parsed_event.message.log.level}}"
+          log.logger: "{{parsed_event.message.log.logger}}"
+
+      # DataStream writes an empty user object on events that have no user. The windows_fields stage
+      # chooses the user of a Windows event.
       - set:
           user: "{{parsed_event.message.user}}"
-        filter: "{{ parsed_event.message.user is mapping and parsed_event.message.user | length > 0 }}"
+        filter: "{{ parsed_event.message.winlog is not mapping and parsed_event.message.user is mapping and parsed_event.message.user | length > 0 }}"
 
       - set:
           event.duration: "{{parsed_event.message.event.duration}}"
@@ -441,6 +449,15 @@ stages:
       - set:
           action.id: "{{parsed_event.message.event.code | int}}"
         filter: "{{ parsed_event.message.event.code is string and parsed_event.message.event.code.isdigit() }}"
+
+      # A few events, such as a new service (7045), name the account that acted only here. When the
+      # event's own fields name that account too, they are used instead, so that two accounts never
+      # mix. Sysmon events carry the account of the Sysmon service here, which did not act.
+      - set:
+          user.domain: "{{parsed_event.message.user.domain}}"
+          user.id: "{{parsed_event.message.user.id}}"
+          user.name: "{{parsed_event.message.user.name}}"
+        filter: '{{ parsed_event.message.user is mapping and parsed_event.message.winlog.channel != "Microsoft-Windows-Sysmon/Operational" and (parsed_event.message.winlog.event_data is not mapping or parsed_event.message.winlog.event_data.SubjectUserName is not defined) and (parsed_event.message.winlog.user_data is not mapping or parsed_event.message.winlog.user_data.SubjectUserName is not defined or parsed_event.message.winlog.user_data.SubjectUserName == parsed_event.message.user.name) }}'
 
       # The account that acted (the subject) goes to `user`, as in Sekoia's Windows formats.
       - set:
