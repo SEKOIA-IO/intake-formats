@@ -53,14 +53,14 @@ pipeline:
   - name: normalized_process
     filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "ProcessEvent" }}'
 
-  - name: normalized_audit
-    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "AuditEvent" }}'
-
   - name: fortigate_cef_traffic
     filter: '{{ not (parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined) and parsed_event.message.observer is mapping and parsed_event.message.observer.vendor == "Fortinet" and ((parsed_event.message.cef is mapping and parsed_event.message.cef.device_event_category is string and parsed_event.message.cef.device_event_category.startswith("traffic:")) or (parsed_event.message.event is mapping and parsed_event.message.event.category is string and parsed_event.message.event.category.startswith("traffic:"))) }}'
 
   - name: older_categories
     filter: "{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.category is not defined or parsed_event.message.event.category is string or parsed_event.message.event.type is string) }}"
+
+  - name: normalized_audit
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "AuditEvent" }}'
 
 stages:
   # Events that are ECS already: copy each field set whole, except for the few that need more care.
@@ -307,7 +307,7 @@ stages:
           file.path: "{{parsed_event.message.file.path}}"
           file.size: "{{parsed_event.message.file.size}}"
           registry.key: "{{parsed_event.message.registry.key}}"
-          registry.value: "{{parsed_event.message.registry.value}}"
+          registry.path: "{{parsed_event.message.registry.key}}"
           dns.id: "{{parsed_event.message.dns.id}}"
           dns.question.class: "{{parsed_event.message.dns.question.class}}"
           dns.question.name: "{{parsed_event.message.dns.question.name}}"
@@ -326,6 +326,15 @@ stages:
           url.query: "{{parsed_event.message.url.query}}"
           url.scheme: "{{parsed_event.message.url.scheme}}"
           user_agent.original: "{{parsed_event.message.user_agent.original or parsed_event.message.user_agent.name}}"
+
+      - set:
+          file.name: "{{parsed_event.message.file.path | basename}}"
+        filter: "{{ parsed_event.message.file.name is not defined and parsed_event.message.file.path is string }}"
+
+      - set:
+          registry.path: "{{parsed_event.message.registry.key}}\\{{parsed_event.message.registry.value}}"
+          registry.value: "{{parsed_event.message.registry.value}}"
+        filter: "{{ parsed_event.message.registry.key is string and parsed_event.message.registry.value is string }}"
 
       # Some sources give only the path; ECS keeps url.full for a whole URL.
       - set:
@@ -375,6 +384,11 @@ stages:
       - set:
           event.type: "{{parsed_event.message.event.type}}"
         filter: "{{ parsed_event.message.event.type is iterable and parsed_event.message.event.type is not string and parsed_event.message.event.type is not mapping }}"
+
+      # Sekoia's file category has no access type. A file that was only read is info.
+      - set:
+          event.type: ["info"]
+        filter: '{{ final.event.category == ["file"] and final.event.type == ["access"] }}'
 
       # ASIM writes "NA" when a source gives no reason.
       - set:
@@ -525,11 +539,19 @@ stages:
         filter: '{{ parsed_event.message.winlog.event_data.ObjectType == "File" and parsed_event.message.winlog.event_data.ObjectName is string and parsed_event.message.winlog.event_data.ObjectName not in ["", "-"] }}'
 
       - set:
-          registry.path: "{{parsed_event.message.winlog.event_data.ObjectName}}"
-        filter: '{{ parsed_event.message.winlog.event_data.ObjectType == "Key" and parsed_event.message.winlog.event_data.ObjectName is string and parsed_event.message.winlog.event_data.ObjectName not in ["", "-"] }}'
+          registry.key: '{{ parsed_event.message.winlog.event_data.ObjectName.replace("\\REGISTRY\\MACHINE", "HKEY_LOCAL_MACHINE").replace("\\REGISTRY\\USER", "HKEY_USERS") }}'
+          registry.path: '{{ parsed_event.message.winlog.event_data.ObjectName.replace("\\REGISTRY\\MACHINE", "HKEY_LOCAL_MACHINE").replace("\\REGISTRY\\USER", "HKEY_USERS") }}'
+        filter: '{{ (parsed_event.message.winlog.event_data.ObjectType == "Key" or (parsed_event.message.winlog.channel == "Security" and parsed_event.message.event.code == "4657")) and parsed_event.message.winlog.event_data.ObjectName is string and parsed_event.message.winlog.event_data.ObjectName not in ["", "-"] }}'
+
+      # A changed registry value (4657) names the value beside its key.
+      - set:
+          registry.path: "{{final.registry.key}}\\{{parsed_event.message.winlog.event_data.ObjectValueName}}"
+          registry.value: "{{parsed_event.message.winlog.event_data.ObjectValueName}}"
+        filter: '{{ final.registry.key is defined and parsed_event.message.winlog.event_data.ObjectValueName is string and parsed_event.message.winlog.event_data.ObjectValueName not in ["", "-"] }}'
 
   # Events of the Security log. The categories and types are the ones Elastic's Windows integration
-  # sets, which Sekoia's Winlogbeat format keeps.
+  # sets, which Sekoia's Winlogbeat format keeps. A disabled account (4725) is a change here, not a
+  # deletion, as it is in the events that DataStream normalized through ASIM.
   windows_security:
     actions:
       # A new process (4688) names itself in NewProcessName and NewProcessId, and the process that
@@ -563,8 +585,9 @@ stages:
         filter: '{{ parsed_event.message.event.code in ["4727", "4728", "4729", "4730", "4731", "4732", "4733", "4734", "4735", "4737", "4744", "4745", "4746", "4747", "4748", "4749", "4750", "4751", "4752", "4753", "4754", "4755", "4756", "4757", "4758", "4759", "4760", "4761", "4762", "4763", "4764", "4799"] and parsed_event.message.winlog.event_data.TargetUserName is string }}'
 
       # A domain member is named by its distinguished name, such as CN=User1,CN=Users,DC=example,DC=com.
+      # A comma inside the name is written with a backslash before it.
       - set:
-          user.target.name: '{{ parsed_event.message.winlog.event_data.MemberName.split(",")[0][3:] }}'
+          user.target.name: '{{ parsed_event.message.winlog.event_data.MemberName.replace("\\,", "\t").split(",")[0][3:].replace("\t", ",") }}'
         filter: '{{ parsed_event.message.event.code in ["4728", "4729", "4732", "4733", "4746", "4747", "4751", "4752", "4756", "4757", "4761", "4762"] and parsed_event.message.winlog.event_data.MemberName is string and parsed_event.message.winlog.event_data.MemberName.upper().startswith("CN=") }}'
 
       - translate:
@@ -575,6 +598,7 @@ stages:
           "4634": ["authentication"]
           "4647": ["authentication"]
           "4648": ["authentication"]
+          "4657": ["registry"]
           "4672": ["iam"]
           "4688": ["process"]
           "4689": ["process"]
@@ -597,11 +621,27 @@ stages:
           "4737": ["iam"]
           "4738": ["iam"]
           "4740": ["iam"]
+          "4744": ["iam"]
+          "4745": ["iam"]
+          "4746": ["iam"]
+          "4747": ["iam"]
+          "4748": ["iam"]
+          "4749": ["iam"]
+          "4750": ["iam"]
+          "4751": ["iam"]
+          "4752": ["iam"]
+          "4753": ["iam"]
           "4754": ["iam"]
           "4755": ["iam"]
           "4756": ["iam"]
           "4757": ["iam"]
           "4758": ["iam"]
+          "4759": ["iam"]
+          "4760": ["iam"]
+          "4761": ["iam"]
+          "4762": ["iam"]
+          "4763": ["iam"]
+          "4764": ["iam"]
           "4767": ["iam"]
           "4768": ["authentication"]
           "4769": ["authentication"]
@@ -620,6 +660,7 @@ stages:
           "4634": ["end"]
           "4647": ["end"]
           "4648": ["start"]
+          "4657": ["change"]
           "4672": ["admin"]
           "4688": ["start"]
           "4689": ["end"]
@@ -628,7 +669,7 @@ stages:
           "4722": ["user", "change"]
           "4723": ["user", "change"]
           "4724": ["user", "change"]
-          "4725": ["user", "deletion"]
+          "4725": ["user", "change"]
           "4726": ["user", "deletion"]
           "4727": ["group", "creation"]
           "4728": ["group", "change"]
@@ -642,11 +683,27 @@ stages:
           "4737": ["group", "change"]
           "4738": ["user", "change"]
           "4740": ["user", "change"]
+          "4744": ["group", "creation"]
+          "4745": ["group", "change"]
+          "4746": ["group", "change"]
+          "4747": ["group", "change"]
+          "4748": ["group", "deletion"]
+          "4749": ["group", "creation"]
+          "4750": ["group", "change"]
+          "4751": ["group", "change"]
+          "4752": ["group", "change"]
+          "4753": ["group", "deletion"]
           "4754": ["group", "creation"]
           "4755": ["group", "change"]
           "4756": ["group", "change"]
           "4757": ["group", "change"]
           "4758": ["group", "deletion"]
+          "4759": ["group", "creation"]
+          "4760": ["group", "change"]
+          "4761": ["group", "change"]
+          "4762": ["group", "change"]
+          "4763": ["group", "deletion"]
+          "4764": ["group", "change"]
           "4767": ["user", "change"]
           "4768": ["start"]
           "4769": ["start"]
@@ -656,6 +713,43 @@ stages:
           "4799": ["group", "info"]
         mapping:
           parsed_event.message.event.code: event.type
+
+      # An access to an object (4663) is about a file or a registry key, and the access mask says what
+      # was asked for.
+      - set:
+          event.category: ["file"]
+          event.type: ["info"]
+        filter: '{{ parsed_event.message.event.code == "4663" and parsed_event.message.winlog.event_data.ObjectType == "File" }}'
+
+      - set:
+          event.category: ["registry"]
+          event.type: ["access"]
+        filter: '{{ parsed_event.message.event.code == "4663" and parsed_event.message.winlog.event_data.ObjectType == "Key" }}'
+
+      - translate:
+        dictionary:
+          "0x2": ["change"]
+          "0x4": ["change"]
+          "0x6": ["change"]
+          "0x10": ["change"]
+          "0x40": ["deletion"]
+          "0x100": ["change"]
+          "0x10000": ["deletion"]
+          "0x40000": ["change"]
+          "0x80000": ["change"]
+        mapping:
+          parsed_event.message.winlog.event_data.AccessMask: event.type
+        filter: '{{ parsed_event.message.event.code == "4663" and parsed_event.message.winlog.event_data.ObjectType == "File" }}'
+
+      - translate:
+        dictionary:
+          "0x2": ["change"]
+          "0x10000": ["deletion"]
+          "0x20006": ["change"]
+          "0x40000": ["change"]
+        mapping:
+          parsed_event.message.winlog.event_data.AccessMask: event.type
+        filter: '{{ parsed_event.message.event.code == "4663" and parsed_event.message.winlog.event_data.ObjectType == "Key" }}'
 
   # Events of the System log: a new service, and a log that was cleared.
   windows_system:
@@ -977,14 +1071,6 @@ stages:
           process.hash.sha256: "{{parsed_event.message.target.process.s.h.a256 | lower}}"
         filter: "{{ parsed_event.message.target is mapping and parsed_event.message.target.process is mapping and parsed_event.message.target.process.s is mapping and parsed_event.message.target.process.s.h is mapping }}"
 
-  # DataStream's event.action holds ASIM's event type here, such as Delete. ASIM's operation, such
-  # as Delete Logs, is the action that was audited.
-  normalized_audit:
-    actions:
-      - set:
-          event.action: "{{parsed_event.message.operation}}"
-        filter: "{{ parsed_event.message.operation is string }}"
-
   # FortiGate traffic logs that reach Sekoia in CEF name their kind in the CEF category, such as
   # "traffic:forward". They are network connections.
   fortigate_cef_traffic:
@@ -1067,3 +1153,18 @@ stages:
         mapping:
           parsed_event.message.event.type: event.type
         filter: '{{ parsed_event.message.event.schema == "AuditEvent" }}'
+
+  # DataStream's event.action holds ASIM's event type here, such as Delete. ASIM's operation, such
+  # as Delete Logs, is the action that was audited.
+  normalized_audit:
+    actions:
+      - set:
+          event.action: "{{parsed_event.message.operation}}"
+        filter: "{{ parsed_event.message.operation is string }}"
+
+      # A cleared Windows Security log (1102) gets the category and types that it has in
+      # windows_security.
+      - set:
+          event.category: ["iam"]
+          event.type: ["admin", "change"]
+        filter: '{{ parsed_event.message.event.code == "1102" and parsed_event.message.observer.product == "Security Events" }}'
