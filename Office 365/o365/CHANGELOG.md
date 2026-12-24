@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.7] - 2026-11-27
+## [1.0.8] - 2026-12-24
 
 ### Added
 
@@ -24,11 +24,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `event.reason`: parse the alert description from `Data.ad`
   - `source.ip`: parse `CIP` from `Data.rs` when it is a valid IP address and no other source IP is set
 
+## [1.0.7] - 2026-12-21
+
+### Added
+
+- Parse new ECS fields:
+  - `email.bcc.address`: parse `ExchangeMetaData.BCC` from `DlpRuleMatch` events
+  - `email.cc.address`: parse `ExchangeMetaData.CC` from `DlpRuleMatch` events
+  - `email.from.address`: parse `ExchangeMetaData.From` from `DlpRuleMatch` events
+  - `email.subject`: parse `ExchangeMetaData.Subject` from `DlpRuleMatch` events
+  - `email.to.address`: parse `ExchangeMetaData.To` from `DlpRuleMatch` events
+  - `rule.name`: parse the names of all matched DLP rules from `PolicyDetails` of `DlpRuleMatch` events
+  - `rule.ruleset`: parse the names of all matched DLP policies from `PolicyDetails` of `DlpRuleMatch` events
+- Parse new custom fields:
+  - `office365.audit.endpoint_operation`: parse `EndpointMetaData.EndpointOperation` from `DlpRuleMatch` events
+  - `office365.audit.location`: parse the locations where sensitive information was detected from `DlpRuleMatch` events
+  - `office365.audit.sensitive_info_type.name`: parse the names of the detected sensitive information types from `DlpRuleMatch` events
+- Add smart descriptions for `DlpRuleMatch` events
+
 ## [1.0.6] - 2026-11-03
 
 ### Fixed
 
-- Fix parsing of existing ECS fields:
+- Fix existing ECS fields:
   - `user.target.name`: stop populating when `TargetUserOrGroupType` is `SecurityGroup` either, since the value is a group, such as the group SharePoint creates for a sharing link (`SLinkClaim.*`), rather than a person
 
 ## [1.0.5] - 2026-10-20
@@ -60,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix parsing of existing ECS fields:
+- Fix existing ECS fields:
   - `user.target.name`: stop populating when `TargetUserOrGroupType` is `SharePointGroup`, since the value is a SharePoint group name rather than a person
 
 ## [1.0.2] - 2023-12-08
