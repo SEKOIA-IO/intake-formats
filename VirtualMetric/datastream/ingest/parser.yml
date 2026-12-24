@@ -47,8 +47,8 @@ pipeline:
   - name: normalized_dns
     filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and (parsed_event.message.event.schema is not defined or parsed_event.message.event.schema == "Dns") and parsed_event.message.dns.question is mapping }}'
 
-  - name: normalized_authentication
-    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "Authentication" }}'
+  - name: normalized_target_account
+    filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema in ["Authentication", "ProcessEvent", "UserManagement"] }}'
 
   - name: normalized_process
     filter: '{{ parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined and parsed_event.message.event.schema == "ProcessEvent" }}'
@@ -260,15 +260,15 @@ stages:
 
       - set:
           user.email: "{{parsed_event.message.user.email}}"
-          user.group.id: "{{parsed_event.message.user.group.id}}"
-          user.group.name: "{{parsed_event.message.user.group.name}}"
           user.id: "{{parsed_event.message.user.id}}"
 
+      # The user at the other end of a network or web session. In logon, process and account events,
+      # normalized_target_account maps this account to user.target.
       - set:
           destination.user.email: "{{parsed_event.message.destination.user.email}}"
           destination.user.id: "{{parsed_event.message.destination.user.id}}"
           destination.user.name: "{{parsed_event.message.destination.user.name}}"
-        filter: '{{ parsed_event.message.event.schema != "Authentication" }}'
+        filter: '{{ parsed_event.message.event.schema not in ["Authentication", "ProcessEvent", "UserManagement"] }}'
 
       # Hashes are written in small letters, as Sekoia's Windows formats write them.
       - set:
@@ -875,33 +875,51 @@ stages:
           dns.response_code: '{{ {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}.get(parsed_event.message.dns.response.code | int) }}'
         filter: "{{ parsed_event.message.dns.response_code is not defined and parsed_event.message.dns.response.code is defined }}"
 
-  # Sekoia's Windows formats name the account that acted in `user` and the account that logged on in
-  # `user.target`. ASIM names the account that logged on in `destination.user`.
-  normalized_authentication:
+  # Sekoia's Windows formats name the account that acted in `user`, and the account that the event is
+  # about in `user.target`: the one that logged on, that a new process runs as, or that was created,
+  # changed or added to a group. ASIM names that account in `destination.user`, and writes "-" for a
+  # name or a domain that is missing. For a process that has no such account, it writes the name Nobody
+  # beside the empty SID, S-1-0-0.
+  normalized_target_account:
     actions:
-      # ASIM writes "-" when there is no account name.
       - set:
           user.target.name: "{{parsed_event.message.destination.user.name}}"
-        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and parsed_event.message.destination.user.name not in ["", "-"] and "\\" not in parsed_event.message.destination.user.name }}'
+        filter: '{{ parsed_event.message.destination.user.name is string and parsed_event.message.destination.user.name not in ["", "-"] and "\\" not in parsed_event.message.destination.user.name and not (parsed_event.message.destination.user.name == "Nobody" and parsed_event.message.destination.user.id == "S-1-0-0") }}'
 
       - set:
-          user.target.domain: '{{ parsed_event.message.destination.user.name.split("\\", 1)[0] }}'
-          user.target.name: '{{ parsed_event.message.destination.user.name.split("\\", 1)[1] }}'
-        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name }}'
+          user.target.domain: '{{ parsed_event.message.destination.user.name.split("\\", 1)[0] if parsed_event.message.destination.user.name.split("\\", 1)[0] != "-" else "" }}'
+          user.target.name: '{{ parsed_event.message.destination.user.name.split("\\", 1)[1] if parsed_event.message.destination.user.name.split("\\", 1)[1] != "-" else "" }}'
+        filter: '{{ parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name and not parsed_event.message.destination.user.name.upper().startswith("CN=") }}'
 
       # Some sources send the account's domain in a field of its own. An account name in the form
       # DOMAIN\name already gives the domain.
       - set:
           user.target.domain: "{{parsed_event.message.destination.user.domain}}"
-        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.domain is string and parsed_event.message.destination.user.domain not in ["", "-"] and not (parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name) }}'
+        filter: '{{ parsed_event.message.destination.user.domain is string and parsed_event.message.destination.user.domain not in ["", "-"] and not (parsed_event.message.destination.user.name is string and "\\" in parsed_event.message.destination.user.name) }}'
 
       - set:
           user.target.email: "{{parsed_event.message.destination.user.email}}"
-        filter: '{{ parsed_event.message.destination.user is mapping and parsed_event.message.destination.user.email is string and parsed_event.message.destination.user.email not in ["", "-"] }}'
+        filter: '{{ parsed_event.message.destination.user.email is string and parsed_event.message.destination.user.email not in ["", "-"] }}'
 
       - set:
           user.target.id: "{{parsed_event.message.destination.user.id}}"
-        filter: '{{ parsed_event.message.destination.user is mapping and (parsed_event.message.destination.user.id is number or (parsed_event.message.destination.user.id is string and parsed_event.message.destination.user.id not in ["", "-"])) }}'
+        filter: '{{ parsed_event.message.destination.user.id is number or (parsed_event.message.destination.user.id is string and parsed_event.message.destination.user.id not in ["", "-"]) }}'
+
+      # A member of a group is named by its distinguished name, as in windows_security.
+      - set:
+          user.target.name: '{{ parsed_event.message.destination.user.name.replace("\\,", "\t").split(",")[0][3:].replace("\t", ",") }}'
+        filter: '{{ parsed_event.message.destination.user.name is string and parsed_event.message.destination.user.name.upper().startswith("CN=") }}'
+
+      # In a group event, ASIM puts the group in `user.group`. It is not a group of the user who acted.
+      - set:
+          group.id: "{{parsed_event.message.user.group.id}}"
+          group.name: "{{parsed_event.message.user.group.name}}"
+        filter: "{{ parsed_event.message.user.group.name is string }}"
+
+      - set:
+          group.domain: '{{ parsed_event.message.user.group.name.split("\\", 1)[0] if parsed_event.message.user.group.name.split("\\", 1)[0] != "-" else "" }}'
+          group.name: '{{ parsed_event.message.user.group.name.split("\\", 1)[1] }}'
+        filter: '{{ parsed_event.message.user.group.name is string and "\\" in parsed_event.message.user.group.name }}'
 
   # ASIM names the new process `target.process` and the process that started it `process`.
   # DataStream turns each capital letter in these ASIM field names into a dot and a small letter. For
