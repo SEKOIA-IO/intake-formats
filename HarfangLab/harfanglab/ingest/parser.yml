@@ -1319,46 +1319,53 @@ stages:
 
   # A raw user object only completes the user already identified when their name or id match and
   # no field differs, to avoid mixing the identities of two accounts. "-" is a missing value.
+  # Windows names and domains are case-insensitive. S-1-0-0 is the null SID.
   user_info:
     actions:
       - set:
-          user.name: "{{json_event.message.user.name if json_event.message.user.name != '-'}}"
-          user.domain: "{{json_event.message.user.domain if json_event.message.user.domain != '-'}}"
+          user.name: "{{final.get('user', {}).get('name') if final.get('user', {}).get('name') not in [None, '', '-'] else (json_event.message.user.name if json_event.message.user.name != '-')}}"
+          user.domain: "{{final.get('user', {}).get('domain') if final.get('user', {}).get('domain') not in [None, '', '-'] else (json_event.message.user.domain if json_event.message.user.domain != '-')}}"
           user.id: "{{json_event.message.user.identifier if json_event.message.user.identifier not in [None, '', '-'] else (json_event.message.user.sid if json_event.message.user.sid != '-')}}"
         filter: >-
           {%- set empty = [None, '', '-'] -%}
           {%- set raw = json_event.message.get('user') or {} -%}
           {%- set raw_id = raw.get('identifier') if raw.get('identifier') not in empty else raw.get('sid') -%}
           {%- set known = final.get('user') or {} -%}
+          {%- set event_data = (json_event.message.get('event_data') or (json_event.message.get('eventlog') or {}).get('event_data')) or {} -%}
+          {%- set is_subject = known.get('name') not in empty and known.get('name') == event_data.get('SubjectUserName') -%}
+          {%- set subject_sid = event_data.get('SubjectUserSid') if is_subject else None -%}
+          {%- set same_name = known.get('name') not in empty and known.get('name') | lower == raw.get('name') | lower -%}
+          {%- set same_domain = known.get('domain') | lower == raw.get('domain') | lower -%}
           {%- set conflict =
-            (known.get('name') not in empty and raw.get('name') not in empty and known.get('name') != raw.get('name'))
-            or (known.get('domain') not in empty and raw.get('domain') not in empty and known.get('domain') != raw.get('domain'))
+            (known.get('name') not in empty and raw.get('name') not in empty and not same_name)
+            or (known.get('domain') not in empty and raw.get('domain') not in empty and not same_domain)
             or (known.get('id') not in empty and raw_id not in empty and known.get('id') != raw_id)
+            or (subject_sid not in [None, '', '-', 'S-1-0-0'] and raw_id not in empty and subject_sid != raw_id)
           -%}
           {%- set nothing_known = known.get('name') in empty and known.get('domain') in empty and known.get('id') in empty -%}
-          {%- set same_user =
-            (known.get('name') not in empty and known.get('name') == raw.get('name'))
-            or (known.get('id') not in empty and known.get('id') == raw_id)
-          -%}
+          {%- set same_user = same_name or (known.get('id') not in empty and known.get('id') == raw_id) -%}
           {{ not conflict and (nothing_known or same_user) }}
 
       - set:
-          user.name: "{{json_event.message.eventlog.user.name if json_event.message.eventlog.user.name != '-'}}"
-          user.domain: "{{json_event.message.eventlog.user.domain if json_event.message.eventlog.user.domain != '-'}}"
+          user.name: "{{final.get('user', {}).get('name') if final.get('user', {}).get('name') not in [None, '', '-'] else (json_event.message.eventlog.user.name if json_event.message.eventlog.user.name != '-')}}"
+          user.domain: "{{final.get('user', {}).get('domain') if final.get('user', {}).get('domain') not in [None, '', '-'] else (json_event.message.eventlog.user.domain if json_event.message.eventlog.user.domain != '-')}}"
           user.id: "{{json_event.message.eventlog.user.identifier if json_event.message.eventlog.user.identifier not in [None, '', '-'] else (json_event.message.eventlog.user.sid if json_event.message.eventlog.user.sid != '-')}}"
         filter: >-
           {%- set empty = [None, '', '-'] -%}
           {%- set raw = (json_event.message.get('eventlog') or {}).get('user') or {} -%}
           {%- set raw_id = raw.get('identifier') if raw.get('identifier') not in empty else raw.get('sid') -%}
           {%- set known = final.get('user') or {} -%}
+          {%- set event_data = (json_event.message.get('event_data') or (json_event.message.get('eventlog') or {}).get('event_data')) or {} -%}
+          {%- set is_subject = known.get('name') not in empty and known.get('name') == event_data.get('SubjectUserName') -%}
+          {%- set subject_sid = event_data.get('SubjectUserSid') if is_subject else None -%}
+          {%- set same_name = known.get('name') not in empty and known.get('name') | lower == raw.get('name') | lower -%}
+          {%- set same_domain = known.get('domain') | lower == raw.get('domain') | lower -%}
           {%- set conflict =
-            (known.get('name') not in empty and raw.get('name') not in empty and known.get('name') != raw.get('name'))
-            or (known.get('domain') not in empty and raw.get('domain') not in empty and known.get('domain') != raw.get('domain'))
+            (known.get('name') not in empty and raw.get('name') not in empty and not same_name)
+            or (known.get('domain') not in empty and raw.get('domain') not in empty and not same_domain)
             or (known.get('id') not in empty and raw_id not in empty and known.get('id') != raw_id)
+            or (subject_sid not in [None, '', '-', 'S-1-0-0'] and raw_id not in empty and subject_sid != raw_id)
           -%}
           {%- set nothing_known = known.get('name') in empty and known.get('domain') in empty and known.get('id') in empty -%}
-          {%- set same_user =
-            (known.get('name') not in empty and known.get('name') == raw.get('name'))
-            or (known.get('id') not in empty and known.get('id') == raw_id)
-          -%}
+          {%- set same_user = same_name or (known.get('id') not in empty and known.get('id') == raw_id) -%}
           {{ not conflict and (nothing_known or same_user) }}
