@@ -21,6 +21,18 @@ pipeline:
         input_field: "{{original.message}}"
         output_field: message
 
+  # Sysmon writes all the hashes of a file in one field, such as SHA256=...,IMPHASH=...
+  - name: parsed_hashes
+    filter: '{{ parsed_event.message.winlog.channel == "Microsoft-Windows-Sysmon/Operational" and parsed_event.message.winlog.event_data.Hashes is string }}'
+    external:
+      name: kv.parse-kv
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_event.message.winlog.event_data.Hashes | lower}}"
+        output_field: message
+        value_sep: "="
+        item_sep: ","
+
   - name: ecs_fields
     filter: "{{ not (parsed_event.message.event is mapping and parsed_event.message.event.schema_version is defined) }}"
 
@@ -214,6 +226,11 @@ stages:
           observer.product: "{{parsed_event.message.observer.product}}"
           observer.vendor: "{{parsed_event.message.observer.vendor}}"
           observer.version: "{{parsed_event.message.observer.version}}"
+
+      # Logon events name the computer that the logon came from in this field, and "-" for none.
+      - set:
+          source.domain: "{{parsed_event.message.src.hostname}}"
+        filter: '{{ parsed_event.message.src.hostname is string and parsed_event.message.src.hostname not in ["", "-"] and (parsed_event.message.source is not mapping or not (parsed_event.message.source.fqdn or parsed_event.message.source.hostname or parsed_event.message.source.domain)) }}'
 
       # ASIM writes "-" when a source has no address.
       - set:
@@ -808,6 +825,32 @@ stages:
           dll.name: "{{parsed_event.message.winlog.event_data.ImageLoaded | basename}}"
         filter: '{{ parsed_event.message.event.code == "7" and parsed_event.message.winlog.event_data.ImageLoaded is string }}'
 
+      # The hashes are those of the program that started (1), or of the library that was loaded (7).
+      - set:
+          process.hash.md5: "{{parsed_hashes.message.md5}}"
+          process.hash.sha1: "{{parsed_hashes.message.sha1}}"
+          process.hash.sha256: "{{parsed_hashes.message.sha256}}"
+        filter: '{{ parsed_event.message.event.code == "1" }}'
+
+      - set:
+          dll.hash.md5: "{{parsed_hashes.message.md5}}"
+          dll.hash.sha1: "{{parsed_hashes.message.sha1}}"
+          dll.hash.sha256: "{{parsed_hashes.message.sha256}}"
+          dll.pe.imphash: "{{parsed_hashes.message.imphash}}"
+        filter: '{{ parsed_event.message.event.code == "7" }}'
+
+      # The addresses in the answer to a DNS query (22), such as type:  5 www.example.com;192.0.2.1;
+      - set:
+          dns.resolved_ip: >
+            {% set addresses = [] %}
+            {%- for answer in parsed_event.message.winlog.event_data.QueryResults.split(";") -%}
+            {%- if answer.removeprefix("::ffff:") | is_ipaddress -%}
+            {% set addresses = addresses.append(answer.removeprefix("::ffff:")) %}
+            {%- endif -%}
+            {%- endfor -%}
+            {%- if addresses -%}{{ addresses }}{%- endif -%}
+        filter: '{{ parsed_event.message.event.code == "22" and parsed_event.message.winlog.event_data.QueryResults is string }}'
+
       - set:
           process.parent.name: "{{parsed_event.message.winlog.event_data.ParentImage | basename}}"
         filter: "{{ parsed_event.message.winlog.event_data.ParentImage is string }}"
@@ -828,11 +871,12 @@ stages:
           process.parent.pid: "{{parsed_event.message.winlog.event_data.ParentProcessId | int}}"
         filter: "{{ parsed_event.message.winlog.event_data.ParentProcessId is string and parsed_event.message.winlog.event_data.ParentProcessId.isdigit() }}"
 
-      # Sysmon names the account as DOMAIN\name.
+      # Sysmon names the account as DOMAIN\name. In a process access (10) or a remote thread (8), the
+      # account of the process that acted is SourceUser.
       - set:
-          user.domain: '{{ parsed_event.message.winlog.event_data.User.split("\\", 1)[0] }}'
-          user.name: '{{ parsed_event.message.winlog.event_data.User.split("\\", 1)[1] }}'
-        filter: '{{ parsed_event.message.winlog.event_data.User is string and "\\" in parsed_event.message.winlog.event_data.User }}'
+          user.domain: '{{ (parsed_event.message.winlog.event_data.User or parsed_event.message.winlog.event_data.SourceUser).split("\\", 1)[0] }}'
+          user.name: '{{ (parsed_event.message.winlog.event_data.User or parsed_event.message.winlog.event_data.SourceUser).split("\\", 1)[1] }}'
+        filter: '{{ (parsed_event.message.winlog.event_data.User or parsed_event.message.winlog.event_data.SourceUser) is string and "\\" in (parsed_event.message.winlog.event_data.User or parsed_event.message.winlog.event_data.SourceUser) }}'
 
       - set:
           source.ip: "{{parsed_event.message.winlog.event_data.SourceIp}}"
