@@ -1317,41 +1317,48 @@ stages:
           host.ip: ["{{json_event.message.additional_info.ipaddress}}"]
         filter: "{{json_event.message.additional_info.ipaddress | is_ipaddress}}"
 
-  # The user object is only used when it does not contradict the user already identified,
-  # to avoid mixing the identities of two accounts. A domain alone does not identify a user.
+  # A raw user object only completes the user already identified when their name or id match and
+  # no field differs, to avoid mixing the identities of two accounts. "-" is a missing value.
   user_info:
     actions:
       - set:
-          user.name: "{{json_event.message.user.name}}"
-          user.domain: "{{json_event.message.user.domain}}"
-          user.id: "{{json_event.message.user.identifier or json_event.message.user.sid}}"
+          user.name: "{{json_event.message.user.name if json_event.message.user.name != '-'}}"
+          user.domain: "{{json_event.message.user.domain if json_event.message.user.domain != '-'}}"
+          user.id: "{{json_event.message.user.identifier if json_event.message.user.identifier not in [None, '', '-'] else (json_event.message.user.sid if json_event.message.user.sid != '-')}}"
         filter: >-
-          {{
-            json_event.message.user and (json_event.message.user.name or json_event.message.user.domain or json_event.message.user.identifier or json_event.message.user.sid)
-            and final.get('user', {}).get('name') in [None, '', '-', json_event.message.user.name]
-            and final.get('user', {}).get('domain') in [None, '', '-', json_event.message.user.domain]
-            and final.get('user', {}).get('id') in [None, '', '-', json_event.message.user.identifier or json_event.message.user.sid]
-            and (
-              final.get('user', {}).get('domain') in [None, '', '-']
-              or final.get('user', {}).get('name') not in [None, '', '-']
-              or final.get('user', {}).get('id') not in [None, '', '-']
-            )
-          }}
+          {%- set empty = [None, '', '-'] -%}
+          {%- set raw = json_event.message.get('user') or {} -%}
+          {%- set raw_id = raw.get('identifier') if raw.get('identifier') not in empty else raw.get('sid') -%}
+          {%- set known = final.get('user') or {} -%}
+          {%- set conflict =
+            (known.get('name') not in empty and raw.get('name') not in empty and known.get('name') != raw.get('name'))
+            or (known.get('domain') not in empty and raw.get('domain') not in empty and known.get('domain') != raw.get('domain'))
+            or (known.get('id') not in empty and raw_id not in empty and known.get('id') != raw_id)
+          -%}
+          {%- set nothing_known = known.get('name') in empty and known.get('domain') in empty and known.get('id') in empty -%}
+          {%- set same_user =
+            (known.get('name') not in empty and known.get('name') == raw.get('name'))
+            or (known.get('id') not in empty and known.get('id') == raw_id)
+          -%}
+          {{ not conflict and (nothing_known or same_user) }}
 
       - set:
-          user.name: "{{json_event.message.eventlog.user.name}}"
-          user.domain: "{{json_event.message.eventlog.user.domain}}"
-          user.id: "{{json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid}}"
+          user.name: "{{json_event.message.eventlog.user.name if json_event.message.eventlog.user.name != '-'}}"
+          user.domain: "{{json_event.message.eventlog.user.domain if json_event.message.eventlog.user.domain != '-'}}"
+          user.id: "{{json_event.message.eventlog.user.identifier if json_event.message.eventlog.user.identifier not in [None, '', '-'] else (json_event.message.eventlog.user.sid if json_event.message.eventlog.user.sid != '-')}}"
         filter: >-
-          {{
-            json_event.message.eventlog.user and (json_event.message.eventlog.user.name or json_event.message.eventlog.user.domain or json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid)
-            and final.get('user', {}).get('name') in [None, '', '-', json_event.message.eventlog.user.name]
-            and final.get('user', {}).get('domain') in [None, '', '-', json_event.message.eventlog.user.domain]
-            and final.get('user', {}).get('id') in [None, '', '-', json_event.message.eventlog.user.identifier or json_event.message.eventlog.user.sid]
-            and (
-              final.get('user', {}).get('domain') in [None, '', '-']
-              or final.get('user', {}).get('name') not in [None, '', '-']
-              or final.get('user', {}).get('id') not in [None, '', '-']
-            )
-            and not (json_event.message.user and (json_event.message.user.name or json_event.message.user.domain or json_event.message.user.identifier or json_event.message.user.sid))
-          }}
+          {%- set empty = [None, '', '-'] -%}
+          {%- set raw = (json_event.message.get('eventlog') or {}).get('user') or {} -%}
+          {%- set raw_id = raw.get('identifier') if raw.get('identifier') not in empty else raw.get('sid') -%}
+          {%- set known = final.get('user') or {} -%}
+          {%- set conflict =
+            (known.get('name') not in empty and raw.get('name') not in empty and known.get('name') != raw.get('name'))
+            or (known.get('domain') not in empty and raw.get('domain') not in empty and known.get('domain') != raw.get('domain'))
+            or (known.get('id') not in empty and raw_id not in empty and known.get('id') != raw_id)
+          -%}
+          {%- set nothing_known = known.get('name') in empty and known.get('domain') in empty and known.get('id') in empty -%}
+          {%- set same_user =
+            (known.get('name') not in empty and known.get('name') == raw.get('name'))
+            or (known.get('id') not in empty and known.get('id') == raw_id)
+          -%}
+          {{ not conflict and (nothing_known or same_user) }}
