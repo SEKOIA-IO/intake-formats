@@ -9,17 +9,46 @@ on:
 jobs:
   comment_prs:
     runs-on: ubuntu-latest
-    # Only run this job if the workflow run was "Check intakes" that failed
-    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    # Only run this job if the workflow run was "Check intakes" that failed on a pull request
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' }}
 
     steps:
+      # `workflow_run.pull_requests` is empty for pull requests opened from forks,
+      # so look the pull request up from its head branch and commit.
+      # The artifact is missing when the checks never ran (e.g. approval expired).
+      - name: Find PR and comment artifact
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          artifacts=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            -f name=pr_comment.md --jq '.total_count')
+          if [ "$artifacts" -eq 0 ]; then
+            echo "::notice::No pr_comment.md artifact on run $RUN_ID, nothing to comment"
+            exit 0
+          fi
+
+          number=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD" \
+            --jq 'map(select(.head.sha == env.HEAD_SHA)) | .[0].number // empty')
+          if [ -z "$number" ]; then
+            echo "::notice::No open pull request at commit $HEAD_SHA, nothing to comment"
+            exit 0
+          fi
+
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        if: ${{ steps.pr.outputs.number != '' }}
         with:
           name: pr_comment.md
           github-token: ${{ github.token }}
           run-id: ${{ github.event.workflow_run.id }}
 
       - name: Prepare PR comment-author
+        if: ${{ steps.pr.outputs.number != '' }}
         id: prepare-comment
         run: |
           echo "body<<EOF" >> $GITHUB_OUTPUT
@@ -28,16 +57,18 @@ jobs:
 
       - name: Find Comment
         uses: peter-evans/find-comment@b30e6a3c0ed37e7c023ccd3f1db5c6c0b0c23aad # v4
+        if: ${{ steps.pr.outputs.number != '' }}
         id: find-comment
         with:
-          issue-number: ${{ github.event.workflow_run.pull_requests[0].number }}
+          issue-number: ${{ steps.pr.outputs.number }}
           comment-author: github-actions[bot]
           body-includes: Intake Format Checks Failed
 
       - name: Comment on PR with Analysis
         uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5
+        if: ${{ steps.pr.outputs.number != '' }}
         with:
-          issue-number: ${{ github.event.workflow_run.pull_requests[0].number }}
+          issue-number: ${{ steps.pr.outputs.number }}
           body: ${{ steps.prepare-comment.outputs.body }}
           comment-id: ${{ steps.find-comment.outputs.comment-id }}
           edit-mode: replace
