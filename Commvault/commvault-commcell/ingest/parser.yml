@@ -27,8 +27,9 @@ pipeline:
   # (`OpId`, `Opid` -> `opid`; `UTC Timestamp`, `Utctimestamp` -> `utctimestamp`).
   # Syntax A is the Commvault default syslog: `Key = {value} Key = {value}...`. The message is split on ` = {`, and a
   # split is a field boundary when the braces before it are balanced, so values such as `{a = {b}}` are kept whole.
-  # Only when the message has an unmatched brace (e.g. in a restore path), a split that follows a `}` and a known
-  # Commvault label is also a boundary, so that brace does not swallow the next fields.
+  # Only after an unmatched brace (e.g. in a restore path), i.e. after the last split where the braces before it are
+  # balanced, a split that follows a `}` and a known Commvault label is also a boundary, so that brace does not
+  # swallow the next fields; labels nested in earlier, well-formed values are never used as boundaries.
   # The label of each pair is the text after the last `}` before the boundary (multiword labels are kept, and pairs
   # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
@@ -50,12 +51,18 @@ pipeline:
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
           {%- set labels = ['opid', 'audittime', 'severitylevel', 'username', 'user', 'operation', 'details', 'eventid', 'occurrencetime', 'eventseverity', 'computer', 'program', 'eventcode', 'description', 'alertid', 'alertname', 'alertseverity', 'alerttime', 'detectedtime', 'jobid', 'alertdescription', 'commcellname', 'companyname', 'utctimestamp', 'severity', 'userid', 'companyid', 'alerttype', 'alertcriteria'] -%}
-          {%- set unbalanced = raw.count('{') != raw.count('}') -%}
+          {%- set balanced -%}
+          {%- for part in parts[1:] -%}
+          {%- set before = ' = {'.join(parts[:loop.index]) -%}
+          {{ loop.index ~ ',' if before.count('{') == before.count('}') else '' }}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set last_balanced = parts | length if raw.count('{') == raw.count('}') else ((balanced.split(',')[:-1] | map('int') | list) + [0]) | max -%}
           {%- set bounds -%}
           {%- for part in parts[1:] -%}
           {%- set before = ' = {'.join(parts[:loop.index]) -%}
           {%- set prev = parts[loop.index0] -%}
-          {%- set known = unbalanced and loop.index > 1 and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
+          {%- set known = loop.index > last_balanced and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
           {{ loop.index ~ ',' if (before.count('{') == before.count('}') or known) else '' }}
           {%- endfor -%}
           {%- endset -%}
@@ -174,14 +181,14 @@ pipeline:
         raise_errors: false
         input_field: "{{record.message.details}}"
         output_field: details
-        pattern: '^(?:\s*User : \[?%{NOTSPACE:user}|.*?\bSecurity Associations user : \[%{DATA:user}\]).*$'
+        pattern: '^(?:\s*User : (?:\[%{DATA:user}\]|%{NOTSPACE:user})|.*?\bSecurity Associations user : \[%{DATA:user}\]).*$'
   - name: parsed_details_target_split
     filter: "{{record_type.message.name == 'audit'}}"
     external:
       name: grok.match
       properties:
         raise_errors: false
-        input_field: "{{(parsed_details_target.details.user or '') | replace(']', '')}}"
+        input_field: "{{parsed_details_target.details.user}}"
         output_field: user
         pattern: '^(?:%{DATA:domain}\\)?%{GREEDYDATA:name}$'
   - name: parsed_details_target_email
@@ -407,8 +414,9 @@ pipeline:
         input_field: >-
           {%- set text = ((record.message.alertname or '') ~ ' ' ~ (record.message.alertdescription or record.message.description or '')) | lower -%}
           {%- set failed = text | re_search('(^|[^a-z0-9_])((failed|unsuccessful) log(in|on)|log(in|on) (failed|failure|unsuccessful)|failed to log[ -]?(in|on))([^a-z0-9_]|$)') -%}
-          {%- set succeeded = text | replace('not logged in', '') | re_search('(^|[^a-z0-9_])(logged (in|on)|log(in|on) success(ful)?|successful log(in|on))([^a-z0-9_]|$)') -%}
-          {%- set auth = failed or succeeded or (text | re_search('(^|[^a-z0-9_])log[ -]?(in|on)([^a-z0-9_]|$)')) -%}
+          {%- set negated = text | re_search('(^|[^a-z0-9_])not logged (in|on)([^a-z0-9_]|$)') -%}
+          {%- set succeeded = text | replace('not logged in', '') | replace('not logged on', '') | re_search('(^|[^a-z0-9_])(logged (in|on)|log(in|on) success(ful)?|successful log(in|on))([^a-z0-9_]|$)') -%}
+          {%- set auth = failed or succeeded or negated or (text | re_search('(^|[^a-z0-9_])log[ -]?(in|on)([^a-z0-9_]|$)')) -%}
           {{ 'none' if not auth else ('failure' if failed and not succeeded else ('success' if succeeded and not failed else 'unknown')) }}
         output_field: message
         pattern: "%{WORD:result}"
@@ -440,6 +448,33 @@ pipeline:
         item_sep: ";"
         value_sep: ":"
 
+  # Event result read from the description, bracketed names (workflow, client...) ignored: failure takes precedence
+  - name: event_result
+    filter: "{{record_type.message.name == 'event'}}"
+    external:
+      name: grok.match
+      properties:
+        input_field: >-
+          {%- set text -%}
+          {%- for chunk in (record.message.description or '').lower().split('[') -%}
+          {{ (chunk if loop.first else chunk.split(']', 1)[-1]) ~ ' ' }}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set failed = 'failed' in text or 'killed' in text or 'denied' in text -%}
+          {{ 'failure' if failed else ('success' if ('completed' in text and 'error' not in text) else 'none') }}
+        output_field: message
+        pattern: "%{WORD:result}"
+  # Security alerts (anomalies, ransomware, malware, threats)
+  - name: alert_intrusion
+    filter: "{{record_type.message.name == 'alert'}}"
+    external:
+      name: grok.match
+      properties:
+        input_field: >-
+          {%- set name = (record.message.alertname or '') | lower -%}
+          {{ 'yes' if ('AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else 'no' }}
+        output_field: message
+        pattern: "%{WORD:result}"
   - name: set_common_fields
   - name: set_audit_fields
     filter: "{{record_type.message.name == 'audit'}}"
@@ -491,23 +526,26 @@ stages:
       # Identifier of the user who performed the operation, unless the login details name another account
       - set:
           user.id: "{{record.message.userid}}"
-        filter: "{{true if (record.message.userid and (record.message.username or record.message.user) and not (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and ((parsed_user.user.name or '') | lower) != ((parsed_details_user_split.user.name or '') | lower))) else false}}"
+        filter: "{{true if (record.message.userid and (record.message.username or record.message.user) and not (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and (record.message.username or record.message.user) and not (((parsed_user.user.name or '') | lower) == (parsed_details_user_split.user.name | lower) and (not parsed_user.user.domain or not parsed_details_user_split.user.domain or (parsed_user.user.domain | lower) == (parsed_details_user_split.user.domain | lower))))) else false}}"
       - set:
           user.domain: "{{parsed_details_user_split.user.domain}}"
         filter: "{{true if (record.message.operation or '') | lower != 'user account locked' and parsed_details_user_split.user.domain and (not (record.message.username or record.message.user) or (not parsed_user.user.domain and ((parsed_user.user.name or '') | lower) == ((parsed_details_user_split.user.name or '') | lower))) else false}}"
       - set:
           user.name: "{{parsed_details_user_split.user.name}}"
         filter: "{{true if (record.message.operation or '') | lower != 'user account locked' and not (record.message.username or record.message.user) and parsed_details_user_split.user.name else false}}"
-      # Logins and logouts: the account named in the details is the one that logged in (or tried to), even when the
-      # record user is another account (e.g. `SystemCreatedAdmin` for an unknown user)
+      # Logins and logouts: the account named in the details is the one that logged in (or tried to), when it is another
+      # account than the record user (name, or explicit domains, differ; e.g. `SystemCreatedAdmin` for an unknown user).
+      # The raw record user is kept in commvault.commcell.audit.username, and a domain of the record user is removed
       - set:
           user.name: "{{parsed_details_user_split.user.name}}"
-          user.domain: "{{parsed_details_user_split.user.domain}}"
-        filter: "{{true if (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name) else false}}"
-      # Raw record user, when user.name holds another account (e.g. `SystemCreatedAdmin` for an unknown user)
-      - set:
           commvault.commcell.audit.username: "{{record.message.username or record.message.user}}"
-        filter: "{{true if (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and (record.message.username or record.message.user) and ((parsed_user.user.name or '') | lower) != ((parsed_details_user_split.user.name or '') | lower)) else false}}"
+        filter: "{{true if (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and (record.message.username or record.message.user) and not (((parsed_user.user.name or '') | lower) == (parsed_details_user_split.user.name | lower) and (not parsed_user.user.domain or not parsed_details_user_split.user.domain or (parsed_user.user.domain | lower) == (parsed_details_user_split.user.domain | lower)))) else false}}"
+      - delete:
+          - user.domain
+        filter: "{{true if (audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and (record.message.username or record.message.user) and not (((parsed_user.user.name or '') | lower) == (parsed_details_user_split.user.name | lower) and (not parsed_user.user.domain or not parsed_details_user_split.user.domain or (parsed_user.user.domain | lower) == (parsed_details_user_split.user.domain | lower)))) else false}}"
+      - set:
+          user.domain: "{{parsed_details_user_split.user.domain}}"
+        filter: "{{true if ((audit_categorization.message.category == ['authentication'] and parsed_details_user_split.user.name and (record.message.username or record.message.user) and not (((parsed_user.user.name or '') | lower) == (parsed_details_user_split.user.name | lower) and (not parsed_user.user.domain or not parsed_details_user_split.user.domain or (parsed_user.user.domain | lower) == (parsed_details_user_split.user.domain | lower)))) and parsed_details_user_split.user.domain) else false}}"
       # Target of the user management operations and of the security associations
       - set:
           user.target.domain: "{{parsed_details_target_split.user.domain}}"
@@ -522,7 +560,7 @@ stages:
       - set:
           user.target.domain: "{{parsed_details_user_split.user.domain}}"
           user.target.name: "{{parsed_details_user_split.user.name}}"
-        filter: "{{true if (record.message.operation or '') | lower == 'user account locked' and parsed_details_user_split.user.name and (not (record.message.username or record.message.user) or ((parsed_user.user.name or '') | lower) != ((parsed_details_user_split.user.name or '') | lower)) else false}}"
+        filter: "{{true if (record.message.operation or '') | lower == 'user account locked' and parsed_details_user_split.user.name else false}}"
       - set:
           source.ip: "{{parsed_details_host.details.host}}"
         filter: "{{parsed_details_host.details.host | is_ipaddress}}"
@@ -556,11 +594,8 @@ stages:
           event.type: ["start"]
         filter: "{{record.message.eventcode == '35:256'}}"
       - set:
-          event.outcome: "failure"
-        filter: "{{'failed' in (record.message.description or '') | lower or 'killed' in (record.message.description or '') | lower or 'denied' in (record.message.description or '') | lower}}"
-      - set:
-          event.outcome: "success"
-        filter: "{{'completed' in (record.message.description or '') | lower and 'error' not in (record.message.description or '') | lower and 'failed' not in (record.message.description or '') | lower and 'killed' not in (record.message.description or '') | lower}}"
+          event.outcome: "{{event_result.message.result}}"
+        filter: "{{event_result.message.result in ['failure', 'success']}}"
 
   set_alert_fields:
     actions:
@@ -614,12 +649,13 @@ stages:
       - set:
           event.category: ["intrusion_detection"]
           event.type: ["info"]
-        filter: >-
-          {%- set name = (record.message.alertname or '') | lower -%}
-          {{ true if ('AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
+        filter: "{{alert_intrusion.message.result == 'yes' and alert_login.message.result == 'none'}}"
+      # Security alert about a login (e.g. anomalous login): both categories
+      - set:
+          event.category: ["authentication", "intrusion_detection"]
+          event.type: ["start", "info"]
+        filter: "{{alert_intrusion.message.result == 'yes' and alert_login.message.result != 'none'}}"
       - set:
           event.category: ["host"]
           event.type: ["info"]
-        filter: >-
-          {%- set name = (record.message.alertname or '') | lower -%}
-          {{ true if not (alert_login.message.result != 'none' or 'AnomalyType:[' in (record.message.alertdescription or record.message.description or '') or 'anomal' in name or 'ransomware' in name or 'malware' in name or 'threat' in name) else false }}
+        filter: "{{alert_intrusion.message.result == 'no' and alert_login.message.result == 'none'}}"
