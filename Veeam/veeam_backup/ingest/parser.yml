@@ -11,7 +11,7 @@ pipeline:
         raise_errors: false
         input_field: "{{json_event.message.message if original.message.startswith('{') else original.message}}"
         output_field: transport
-        pattern: "^(?:<%{NONNEGINT:priority}>%{NONNEGINT:version} %{TIMESTAMP_ISO8601:syslog_timestamp} %{HOSTNAME:syslog_hostname} %{DATA:syslog_application} - - )?(?:\\[origin %{DATA:origin_block}\\] )?(?:\\[%{WORD:severity}\\] )?\\[%{GREEDYDATA:kv_payload}\\]$"
+        pattern: "^(?:<%{NONNEGINT:priority}>%{NONNEGINT:version} %{TIMESTAMP_ISO8601:syslog_timestamp} %{HOSTNAME:syslog_hostname} %{DATA:syslog_application} - - )?(?:\\[origin %{DATA:origin_block}\\] )?(?:\\[%{WORD:severity}\\] )?(?:\\[%{GREEDYDATA:kv_payload}\\]|%{GREEDYDATA:text})$"
   - name: parsed_changes_xml
     external:
       name: grok.match
@@ -71,7 +71,21 @@ pipeline:
           CHECKPOINT_REMOVED: 'Restore point for VM \''%{DATA:vm_name}\'' has been removed by user %{USER_WITH_GROUP}\.'
           USER_WITH_GROUP: '(%{DATA:user_domain}\\%{DATA:user_name}|%{DATA:user_name})'
 
+  - name: parsed_session
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_transport_wrapper.transport.text}}"
+        output_field: session
+        pattern: "%{SESSION_JOB}|%{SESSION_COMPLETED}"
+        custom_patterns:
+          SESSION_JOB: 'VM \(%{DATA:vm_name}\) VM backup job "%{DATA:job_name}" is %{WORD:job_status}(?: with %{WORD:job_result})? ID: %{UUID:job_id}'
+          SESSION_COMPLETED: 'Session %{DATA:job_name}(?: \(%{DATA:job_mode}\))? has been %{WORD:job_status}\.'
+
   - name: set_fields
+  - name: set_session_fields
+    filter: "{{parsed_session.session.job_status | length > 0}}"
 
 stages:
   set_fields:
@@ -140,3 +154,41 @@ stages:
       - set:
           host.name: "{{parsed_event.message.VmName}}"
         filter: "{{parsed_event.message.VmName|is_ipaddress==False}}"
+      - set:
+          "@timestamp": "{{parsed_transport_wrapper.transport.syslog_timestamp}}"
+        filter: "{{parsed_transport_wrapper.transport.text != None and parsed_transport_wrapper.transport.syslog_timestamp != None}}"
+      - set:
+          event.reason: "{{parsed_transport_wrapper.transport.text}}"
+          observer.hostname: "{{parsed_transport_wrapper.transport.syslog_hostname}}"
+        filter: "{{parsed_transport_wrapper.transport.text != None}}"
+      - set:
+          log.level: "{{['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'informational', 'debug'][parsed_transport_wrapper.transport.priority | int % 8]}}"
+        filter: "{{parsed_transport_wrapper.transport.text != None and parsed_transport_wrapper.transport.priority != None}}"
+
+  set_session_fields:
+    actions:
+      - set:
+          event.category: ["process"]
+          event.type: >
+            {%- if parsed_session.session.job_status == "started" -%}
+              ["start"]
+            {%- else -%}
+              ["end"]
+            {%- endif -%}
+          veeam.job.id: "{{parsed_session.session.job_id}}"
+          veeam.job.mode: "{{parsed_session.session.job_mode}}"
+          veeam.job.name: "{{parsed_session.session.job_name}}"
+      - set:
+          event.outcome: >
+            {%- if (parsed_session.session.job_result or parsed_session.session.job_status) | lower in ["error", "errors", "failed"] -%}
+              failure
+            {%- elif (parsed_session.session.job_result or parsed_session.session.job_status) | lower in ["success", "completed", "finished"] -%}
+              success
+            {%- endif -%}
+        filter: "{{parsed_session.session.job_status != 'started'}}"
+      - set:
+          host.name: "{{parsed_session.session.vm_name}}"
+        filter: "{{parsed_session.session.vm_name | length > 0 and parsed_session.session.vm_name | is_ipaddress == False}}"
+      - set:
+          host.ip: ["{{parsed_session.session.vm_name}}"]
+        filter: "{{parsed_session.session.vm_name | is_ipaddress}}"
