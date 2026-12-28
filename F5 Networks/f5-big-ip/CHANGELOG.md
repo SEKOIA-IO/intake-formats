@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- APM events: set `event.outcome` to `unknown` when the username is submitted on the logon page (`Username '<name>'`), as no authentication has happened yet
+- APM events: set `event.outcome` of authentications from the result that follows the username, and to `unknown` when no result is recognized
+
 ### 2025-07-17 - 1.0.2
 
 #### Changes
