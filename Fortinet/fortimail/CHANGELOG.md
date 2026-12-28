@@ -7,29 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-28
+
 ### Added
 
-- Add custom field `fortinet.fortimail.disposition`: the original disposition of the email
+- Parse new custom fields:
+  - `fortinet.fortimail.disposition`: map from raw field `disposition`
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `action.outcome`: set to `failure` when the raw field `disposition` contains `Reject`, `Discard` or `Quarantine`, otherwise to `success` when it contains `Accept`, and to `unknown` for any other value, such as `Delay`, instead of copying its value
+  - `event.outcome`: take the normalized value of `action.outcome`
+
+## [1.0.0] - 2024-02-26
 
 ### Changed
 
-- `event.outcome` and `action.outcome` are now `success`, `failure` or `unknown` instead of the original disposition:
-
-| Disposition                                       | Outcome   |
-| ------------------------------------------------- | --------- |
-| contains `Reject`, `Discard` or `Quarantine`      | `failure` |
-| contains `Accept` (and none of the previous ones) | `success` |
-| any other value, such as `Delay`                  | `unknown` |
-
-## 2024-02-26 - 1.0.0
-
-### Added
-
 - Migrate format to Ingest
+- Ignore the values `N/A` and `None` that some empty fields can have
 
-| Before the update                                                            | After the update                    |
-| ---------------------------------------------------------------------------- | ----------------------------------- |
-| some empty fields can have the values `N/A` or `None`                        | these values are now ignored        |
-| (no impact expected) at the parser level `action.properties` is of type list | `action.properties` is of type dict |
-| `file.size` is a string                                                      | `file.size` is an int               |
-| `http.request.bytes` is a float                                              | `http.request.bytes` is an int      |
+### Fixed
+
+- Fix existing ECS fields:
+  - `file.size`: parse as an integer instead of a string
+  - `http.request.bytes`: parse as an integer instead of a float
+- Fix existing custom fields:
+  - `action.properties`: build as a dict instead of a list at the parser level (no impact expected)
