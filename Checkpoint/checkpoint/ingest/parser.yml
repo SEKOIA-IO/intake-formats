@@ -441,10 +441,41 @@ stages:
           host.mac: '{{checkpoint.message.mac_address | string | replace(''['', '''') | replace('']'', '''') | replace(''"'', '''') | upper | replace('':'', ''-'')}}'
         filter: '{{checkpoint.message.mac_address != null and (checkpoint.message.mac_address | string | replace(''['', '''') | replace('']'', '''') | replace(''"'', '''')) | length == 17}}'
 
-      # Remote access user of Spark Management logs, the login is kept when present (e.g., `user=["John Doe (jdoe)"]` -> `jdoe`)
+      # Remote access user of Spark Management logs (e.g., `user=["John Doe (jdoe)"]`)
       - set:
-          source.user.name: '{{(checkpoint.message.user | string).strip(''[]" '').rsplit(''('', 1)[1][:-1] if ((checkpoint.message.user | string).strip(''[]" '').endswith('')'') and ''('' in (checkpoint.message.user | string)) else (checkpoint.message.user | string).strip(''[]" '')}}'
+          source.user.name: '{{(checkpoint.message.user | string).strip(''[]" '')}}'
         filter: "{{not (final.source and final.source.user and final.source.user.name) and checkpoint.message.user != null and checkpoint.message.user != ''}}"
+
+      # Users written as `Display Name (login)`: keep the login, or the list of logins when there are several users
+      - set:
+          source.user.name: >
+            {%- set entries = final.source.user.name.split(')') -%}
+            {%- set logins -%}
+              {%- for entry in entries -%}
+                {%- set login = entry.split('(')[-1].strip() -%}
+                {%- if not loop.last and '(' in entry and login != '' and ' ' not in login and not entries[loop.index].strip(' ,"').startswith('(') -%}
+                  {{ login }}|
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endset -%}
+            {%- set names = logins.strip('|').split('|') | unique | list -%}
+            {{ final.source.user.name if logins == '' else (names[0] if names | length == 1 else names) }}
+        filter: "{{final.source and final.source.user and final.source.user.name and '(' in final.source.user.name and (final.source.user.name.strip().endswith(')') or final.source.user.name.split('(') | length > 2)}}"
+
+      - set:
+          destination.user.name: >
+            {%- set entries = final.destination.user.name.split(')') -%}
+            {%- set logins -%}
+              {%- for entry in entries -%}
+                {%- set login = entry.split('(')[-1].strip() -%}
+                {%- if not loop.last and '(' in entry and login != '' and ' ' not in login and not entries[loop.index].strip(' ,"').startswith('(') -%}
+                  {{ login }}|
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endset -%}
+            {%- set names = logins.strip('|').split('|') | unique | list -%}
+            {{ final.destination.user.name if logins == '' else (names[0] if names | length == 1 else names) }}
+        filter: "{{final.destination and final.destination.user and final.destination.user.name and '(' in final.destination.user.name and (final.destination.user.name.strip().endswith(')') or final.destination.user.name.split('(') | length > 2)}}"
 
       # Windows domain of the user (e.g., `sntdom=example.org`), management placeholders such as `SMC User` are ignored
       - set:
