@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `source.user.name` and `destination.user.name`: when users are written as `Display Name (login)`, keep only the login, or the list of logins when there are several users
+
 ## [1.0.6] - 2026-12-21
 
 ### Added
