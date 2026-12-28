@@ -446,7 +446,8 @@ stages:
           source.user.name: '{{(checkpoint.message.user | string).strip(''[]" '')}}'
         filter: "{{not (final.source and final.source.user and final.source.user.name) and checkpoint.message.user != null and checkpoint.message.user != ''}}"
 
-      # Users written as `Display Name (login)`: keep the login, or the list of logins (removed below) when there are several users
+      # Users written as `Display Name (login)`: keep the login, or the list of logins (removed below) when there are several users,
+      # an unfinished entry after a login (e.g., a truncated list `John Doe (john.doe) Jane Doe (jane`) also means several users
       - set:
           source.user.name: >
             {%- set entries = final.source.user.name.split(')') -%}
@@ -459,8 +460,9 @@ stages:
               {%- endfor -%}
             {%- endset -%}
             {%- set names = logins.strip('|').split('|') | unique | list -%}
-            {{ final.source.user.name if logins == '' else (names[0] if names | length == 1 else names) }}
-        filter: "{{final.source and final.source.user and final.source.user.name and '(' in final.source.user.name and (final.source.user.name.strip().endswith(')') or final.source.user.name.split('(') | length > 2)}}"
+            {%- set unfinished = entries[-1].strip(' ,"[]') -%}
+            {{ final.source.user.name if logins == '' else (names[0] if names | length == 1 and unfinished == '' else names + [unfinished]) }}
+        filter: "{{final.source and final.source.user and final.source.user.name and '(' in final.source.user.name and ')' in final.source.user.name}}"
 
       - set:
           destination.user.name: >
@@ -474,8 +476,9 @@ stages:
               {%- endfor -%}
             {%- endset -%}
             {%- set names = logins.strip('|').split('|') | unique | list -%}
-            {{ final.destination.user.name if logins == '' else (names[0] if names | length == 1 else names) }}
-        filter: "{{final.destination and final.destination.user and final.destination.user.name and '(' in final.destination.user.name and (final.destination.user.name.strip().endswith(')') or final.destination.user.name.split('(') | length > 2)}}"
+            {%- set unfinished = entries[-1].strip(' ,"[]') -%}
+            {{ final.destination.user.name if logins == '' else (names[0] if names | length == 1 and unfinished == '' else names + [unfinished]) }}
+        filter: "{{final.destination and final.destination.user and final.destination.user.name and '(' in final.destination.user.name and ')' in final.destination.user.name}}"
 
       # Windows domain of the user (e.g., `sntdom=example.org`), management placeholders such as `SMC User` are ignored
       - set:
