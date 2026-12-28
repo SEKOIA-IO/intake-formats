@@ -447,7 +447,8 @@ stages:
         filter: "{{not (final.source and final.source.user and final.source.user.name) and checkpoint.message.user != null and checkpoint.message.user != ''}}"
 
       # Users written as `Display Name (login)`: keep the login, or the list of logins (removed below) when there are several users,
-      # an unfinished entry after a login (e.g., a truncated list `John Doe (john.doe) Jane Doe (jane`) also means several users
+      # an unfinished entry (e.g., a truncated list `John Doe (john.doe) Jane Doe (jane`) or an entry whose value is not a login
+      # (e.g., `John Doe (john.doe) Jane Doe (jane doe)`) next to a login also means several users
       - set:
           source.user.name: >
             {%- set entries = final.source.user.name.split(')') -%}
@@ -459,8 +460,16 @@ stages:
                 {%- endif -%}
               {%- endfor -%}
             {%- endset -%}
+            {%- set others -%}
+              {%- for entry in entries -%}
+                {%- set login = entry.split('(')[-1].strip() -%}
+                {%- if not loop.last and '(' in entry and (login == '' or ' ' in login) and not entries[loop.index].strip(' ,"').startswith('(') -%}
+                  {{ login or '()' }}|
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endset -%}
             {%- set names = logins.strip('|').split('|') | unique | list -%}
-            {%- set unfinished = entries[-1].strip(' ,"[]') -%}
+            {%- set unfinished = (others ~ entries[-1]).strip(' ,"[]|') -%}
             {{ final.source.user.name if logins == '' else (names[0] if names | length == 1 and unfinished == '' else names + [unfinished]) }}
         filter: "{{final.source and final.source.user and final.source.user.name and '(' in final.source.user.name and ')' in final.source.user.name}}"
 
@@ -475,8 +484,16 @@ stages:
                 {%- endif -%}
               {%- endfor -%}
             {%- endset -%}
+            {%- set others -%}
+              {%- for entry in entries -%}
+                {%- set login = entry.split('(')[-1].strip() -%}
+                {%- if not loop.last and '(' in entry and (login == '' or ' ' in login) and not entries[loop.index].strip(' ,"').startswith('(') -%}
+                  {{ login or '()' }}|
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endset -%}
             {%- set names = logins.strip('|').split('|') | unique | list -%}
-            {%- set unfinished = entries[-1].strip(' ,"[]') -%}
+            {%- set unfinished = (others ~ entries[-1]).strip(' ,"[]|') -%}
             {{ final.destination.user.name if logins == '' else (names[0] if names | length == 1 and unfinished == '' else names + [unfinished]) }}
         filter: "{{final.destination and final.destination.user and final.destination.user.name and '(' in final.destination.user.name and ')' in final.destination.user.name}}"
 
