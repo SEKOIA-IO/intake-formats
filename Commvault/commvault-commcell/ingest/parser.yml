@@ -30,6 +30,8 @@ pipeline:
   # Only after an unmatched brace (e.g. in a restore path), i.e. after the last split where the braces before it are
   # balanced, a split that follows a `}` and a known Commvault label is also a boundary, so that brace does not
   # swallow the next fields; labels nested in earlier, well-formed values are never used as boundaries.
+  # The brace delta of each fragment is computed once: the prefix before split k (the first k fragments joined by
+  # ` = {`) is balanced when the sum of the first k deltas plus the k - 1 joined `{` is 0.
   # The label of each pair is the text after the last `}` before the boundary (multiword labels are kept, and pairs
   # with no separator are tolerated).
   # When rsyslog swallowed the first key as the syslog tag, the message starts with `= {`: the appname is put back.
@@ -51,19 +53,24 @@ pipeline:
           {%- set raw = appname ~ ' ' ~ raw if raw.startswith('= {') else raw -%}
           {%- set parts = raw.split(' = {') -%}
           {%- set labels = ['opid', 'audittime', 'severitylevel', 'username', 'user', 'operation', 'details', 'eventid', 'occurrencetime', 'eventseverity', 'computer', 'program', 'eventcode', 'description', 'alertid', 'alertname', 'alertseverity', 'alerttime', 'detectedtime', 'jobid', 'alertdescription', 'commcellname', 'companyname', 'utctimestamp', 'severity', 'userid', 'companyid', 'alerttype', 'alertcriteria'] -%}
-          {%- set balanced -%}
-          {%- for part in parts[1:] -%}
-          {%- set before = ' = {'.join(parts[:loop.index]) -%}
-          {{ loop.index ~ ',' if before.count('{') == before.count('}') else '' }}
+          {%- set deltas -%}
+          {%- for part in parts -%}
+          {{ (part.count('{') - part.count('}')) ~ ',' }}
           {%- endfor -%}
           {%- endset -%}
-          {%- set last_balanced = parts | length if raw.count('{') == raw.count('}') else ((balanced.split(',')[:-1] | map('int') | list) + [0]) | max -%}
+          {%- set deltas = deltas.split(',')[:-1] | map('int') | list -%}
+          {%- set balanced -%}
+          {%- for part in parts[1:] -%}
+          {{ loop.index ~ ',' if (deltas[:loop.index] | sum) + loop.index - 1 == 0 else '' }}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set balanced = balanced.split(',')[:-1] | map('int') | list -%}
+          {%- set last_balanced = parts | length if (deltas | sum) + (parts | length) - 1 == 0 else (balanced + [0]) | max -%}
           {%- set bounds -%}
           {%- for part in parts[1:] -%}
-          {%- set before = ' = {'.join(parts[:loop.index]) -%}
           {%- set prev = parts[loop.index0] -%}
           {%- set known = loop.index > last_balanced and '}' in prev and (prev.rsplit('}', 1)[-1] | lower | replace(' ', '') | trim) in labels -%}
-          {{ loop.index ~ ',' if (before.count('{') == before.count('}') or known) else '' }}
+          {{ loop.index ~ ',' if (loop.index in balanced or known) else '' }}
           {%- endfor -%}
           {%- endset -%}
           {%- set bounds = bounds.split(',')[:-1] | map('int') | list -%}
@@ -448,16 +455,28 @@ pipeline:
         item_sep: ";"
         value_sep: ":"
 
-  # Event result read from the description, bracketed names (workflow, client...) ignored: failure takes precedence
+  # Event result read from the description, failure taking precedence. Bracketed names (workflow, client, media...)
+  # are ignored: they are removed innermost first, up to three nesting levels (e.g. `[[cs01] E:\DATA_DISK]`)
   - name: event_result
     filter: "{{record_type.message.name == 'event'}}"
     external:
       name: grok.match
       properties:
         input_field: >-
+          {%- set text0 = (record.message.description or '').lower() -%}
+          {%- set text1 -%}
+          {%- for chunk in text0.split('[') -%}
+          {{ chunk if loop.first else (chunk.split(']', 1)[-1] if ']' in chunk else '[' ~ chunk) }}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set text2 -%}
+          {%- for chunk in text1.split('[') -%}
+          {{ chunk if loop.first else (chunk.split(']', 1)[-1] if ']' in chunk else '[' ~ chunk) }}
+          {%- endfor -%}
+          {%- endset -%}
           {%- set text -%}
-          {%- for chunk in (record.message.description or '').lower().split('[') -%}
-          {{ (chunk if loop.first else chunk.split(']', 1)[-1]) ~ ' ' }}
+          {%- for chunk in text2.split('[') -%}
+          {{ chunk if loop.first else (chunk.split(']', 1)[-1] if ']' in chunk else '[' ~ chunk) }}
           {%- endfor -%}
           {%- endset -%}
           {%- set failed = 'failed' in text or 'killed' in text or 'denied' in text -%}
