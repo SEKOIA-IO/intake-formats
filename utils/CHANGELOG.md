@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Compare the changes with the base of the pull request in the CI, and with the default branch of `origin` elsewhere, instead of always `origin/develop`. `BASE_REF` overrides it
+
+### Fixed
+
+- Fail the tests, the compliance checks and the smart descriptions with `--changes` when the comparison fails, instead of checking nothing or everything
+
+- Link the smart descriptions to the repository that runs the check, instead of always `SEKOIA-IO/intake-formats`
+
 ## 2026-10-29
 
 ### Added

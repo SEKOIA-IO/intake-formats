@@ -48,6 +48,8 @@ An intake is made up of three directories:
 
 # Contributing
 
-You can click the Fork button in the upper-right area of the screen to create a copy of this repository in your GitHub account. This copy is called a fork. Make any changes you want in your fork, and when you are ready to send those changes to us, go to your fork and create a new pull request to let us know about it.
+The branch `production` of [SEKOIA-IO/intake-formats](https://github.com/SEKOIA-IO/intake-formats) contains the formats deployed on Sekoia.io. Its former branch `develop` no longer changes.
 
-Once your pull request is created, a Sekoia.io reviewer will take responsibility for providing clear, actionable feedback. Once merged, your changes will be included in the next release to be deployed on Sekoia.io.
+You can click the Fork button in the upper-right area of the screen to create a copy of this repository in your GitHub account. This copy is called a fork. Make any changes you want in your fork, starting from `production`, and when you are ready to send those changes to us, go to your fork and create a new pull request to let us know about it.
+
+Once your pull request is created, a Sekoia.io reviewer will take responsibility for providing clear, actionable feedback. When it is ready, we deploy your changes on Sekoia.io, then they appear on `production`: see [what happens next](CONTRIBUTING.md#what-happens-next).

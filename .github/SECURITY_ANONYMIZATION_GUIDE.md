@@ -1,15 +1,15 @@
 # Security Anonymization Guide for Test Data
 
-## 🚨 CRITICAL: This is a Public Repository
+## 🚨 CRITICAL: Everything We Deploy Is Public
 
-All test data, sample logs, and example files **MUST be completely anonymized** before being committed. Real personal information, credentials, or organizational data can **NEVER** be included.
+The formats deployed on Sekoia.io are published in a public repository, with their tests. All test data, sample logs, and example files **MUST be completely anonymized** before being committed, even on a branch. Real personal information, credentials, or organizational data can **NEVER** be included.
 
 ## Why This Matters
 
 - **Legal compliance**: GDPR, CCPA, and other privacy regulations
 - **Security**: Prevents credential leaks and unauthorized access
 - **Professional responsibility**: Protects individuals and organizations
-- **Public exposure**: Anyone can view this repository's history forever
+- **Public exposure**: Anyone can view the history of the public repository forever
 
 ## What to Anonymize
 

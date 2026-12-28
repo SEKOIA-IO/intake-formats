@@ -15,12 +15,20 @@ function check_for_error() {
 	fi
 }
 
-# The reference the changes are computed against (same as the CI and utils/ tools)
-BASE_REF="origin/develop"
+# The reference the changes are computed against (same as the CI and utils/ tools):
+# the default branch of origin, unless BASE_REF is already set
+if [ -z "${BASE_REF:-}" ]; then
+	if git rev-parse --verify -q origin/HEAD >/dev/null; then
+		BASE_REF="origin/HEAD"
+	else
+		BASE_REF="origin/develop"
+	fi
+fi
+export BASE_REF
 
 function check_base_ref() {
 	if ! git rev-parse --verify -q "$BASE_REF" >/dev/null; then
-		echo -e "\e[31m$BASE_REF not found. Please run 'git fetch origin develop:refs/remotes/origin/develop'\e[0m";
+		echo -e "\e[31m$BASE_REF not found. Please fetch it, or set BASE_REF to the branch your changes start from\e[0m";
 		exit 1
 	fi
 }

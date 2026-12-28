@@ -1,26 +1,21 @@
 import argparse
 import difflib
 import json
-import subprocess
 from pathlib import Path
 
 import yaml
 
 from conftest import IntakeTestManager
-from helpers import YamlDumper, format_test
+from helpers import YamlDumper, changed_files, format_test
 
 INTAKES_PATH = Path(__file__).parent.parent
 
 
 def find_changed_modules_and_formats() -> (list, list):
-    diff = subprocess.run(["git", "diff", "--name-only", "origin/develop"], capture_output=True, check=True)
-
     changed_modules = set()
     changed_formats = set()
 
-    for changed_file in diff.stdout.splitlines():
-        # always path from the root of git repo
-        changed_file = changed_file.decode()
+    for changed_file in changed_files():
         parts = changed_file.split("/")
 
         if len(parts) > 2:

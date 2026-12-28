@@ -1,7 +1,6 @@
 import glob
 import json
 import os
-import subprocess
 from collections import defaultdict
 from pathlib import Path
 from typing import Tuple
@@ -9,6 +8,7 @@ from typing import Tuple
 import pytest
 import requests
 import yaml
+from helpers import changed_files
 from requests.adapters import HTTPAdapter, Retry
 
 # Overridable for environments that can't reach app.sekoia.io: the same endpoint is
@@ -204,9 +204,7 @@ def pytest_configure(config):
         changed_modules = set()
         changed_formats = set()
 
-        result = subprocess.run(["git", "diff", "--name-only", "origin/develop"], capture_output=True)
-        for changed_file in result.stdout.splitlines():
-            changed_file = changed_file.decode()
+        for changed_file in changed_files():
             parts = changed_file.split("/")
 
             if parts[-1] in ["conftest.py", "test_formats.py"]:

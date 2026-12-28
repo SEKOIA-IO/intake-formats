@@ -1,6 +1,31 @@
 import json
+import os
+import subprocess
 
 import yaml
+
+
+def base_ref() -> str:
+    """
+    The reference that the changes are compared with: `BASE_REF` when it is set, as in the CI,
+    otherwise the default branch of `origin`
+    """
+    if ref := os.environ.get("BASE_REF"):
+        return ref
+
+    has_default_branch = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/HEAD"], capture_output=True)
+    return "origin/HEAD" if has_default_branch.returncode == 0 else "origin/develop"
+
+
+def changed_files() -> list[str]:
+    """
+    The files changed against the base, as paths from the root of the repository.
+
+    Raises when the base is unknown: the checks must not pass because they found nothing to check
+    """
+    command = ["git", "diff", "--name-only", "-z", base_ref()]
+    diff = subprocess.run(command, stdout=subprocess.PIPE, check=True)
+    return [path.decode() for path in diff.stdout.split(b"\0") if path]
 
 
 class YamlDumper(yaml.SafeDumper):
