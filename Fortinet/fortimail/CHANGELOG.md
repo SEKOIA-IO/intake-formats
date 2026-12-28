@@ -14,11 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parse new custom fields:
   - `fortinet.fortimail.disposition`: map from raw field `disposition`
 
+### Changed
+
+- Smart descriptions: use `email.to.address` instead of `user.email` for the recipient of SMTP delivery events
+
 ### Fixed
 
 - Fix existing ECS fields:
   - `action.outcome`: set to `failure` when the raw field `disposition` contains `Reject`, `Discard` or `Quarantine`, otherwise to `success` when it contains `Accept`, and to `unknown` for any other value, such as `Delay`, instead of copying its value
   - `event.outcome`: take the normalized value of `action.outcome`
+- SMTP delivery events: support the `ip-pool` and `reply` fields, and relay hostnames with a trailing dot, so that `mailer`, `pri`, `relay` and `dsn` are correctly extracted
+
+### Removed
+
+- SMTP delivery events: stop setting `user.email` with the recipient of the email, which remains available in `email.to.address`
 
 ## [1.0.0] - 2024-02-26
 
