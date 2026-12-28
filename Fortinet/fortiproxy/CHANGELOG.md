@@ -9,4 +9,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `event.outcome` and `action.outcome` of `type=event` logs: `success` or `failure` from the `status` field, and `failure` for the actions ending with `-fail` (e.g., `ssl-login-fail`)
+- `event.outcome` and `action.outcome` of `type=event` logs: `success` or `failure` from the `status` field
