@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add custom field `fortinet.fortimail.disposition`: the original disposition of the email
+
+### Changed
+
+- `event.outcome` and `action.outcome` are now `success`, `failure` or `unknown` instead of the original disposition:
+
+| Disposition                                       | Outcome   |
+| ------------------------------------------------- | --------- |
+| contains `Reject`, `Discard` or `Quarantine`      | `failure` |
+| contains `Accept` (and none of the previous ones) | `success` |
+| any other value, such as `Delay`                  | `unknown` |
+
 ## 2024-02-26 - 1.0.0
 
 ### Added
