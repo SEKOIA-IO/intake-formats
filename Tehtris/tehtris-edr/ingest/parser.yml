@@ -38,7 +38,7 @@ pipeline:
       properties:
         raise_errors: false
         input_field: "{{json_event.message.uid or json_event.message.reportName}}"
-        pattern: "^(local audit )?%{UUID:agent_id};%{DATA:platform};%{DATA:hostname};%{GREEDYDATA:domain}$"
+        pattern: "^(local audit )?%{UUID:agent_id};%{DATA:platform};%{DATA:hostname}(;%{GREEDYDATA:domain})?$"
   - name: extract_agent_version
     external:
       name: grok.match
@@ -72,6 +72,16 @@ pipeline:
         raise_errors: false
         input_field: "{{json_event.message.description}}"
         pattern: '(?s).*?Suspicious URLs:\n- %{URI:url}(\n.*)?'
+    filter: '{{json_event.message.eventName == "oletools"}}'
+  - name: extract_document_urls
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?Suspicious URLs:\n- %{ITEMS:urls}(\n.*)?'
+        custom_patterns:
+          ITEMS: '[^\n]+(\n- [^\n]+)*'
     filter: '{{json_event.message.eventName == "oletools"}}'
   - name: extract_macro_status
     external:
@@ -148,7 +158,7 @@ stages:
           event.type: ["info"]
           event.code: "{{json_event.message.egKBId}}"
           agent.id: "{{json_event.message.uuid__ or extract_identity.message.agent_id}}"
-          agent.version: "{{extract_agent_version.message.version}}"
+          agent.version: "{{extract_agent_version.message.version or json_event.message.agent.version}}"
           observer.type: "sensor"
           observer.vendor: "Tehtris"
           observer.product: "Tehtris EDR"
@@ -229,7 +239,8 @@ stages:
           process.name: "{{json_event.message.path | basename}}"
         filter: >-
           {{json_event.message.cmdline != null and json_event.message.path != null and not (json_event.message.path | lower).endswith((
-          ".bat", ".cmd", ".hta", ".js", ".jse", ".pl", ".ps1", ".psd1", ".psm1", ".py", ".rb", ".sh", ".vbe", ".vbs", ".wsf",
+          ".bash", ".bat", ".cmd", ".fish", ".hta", ".js", ".jse", ".lua", ".php", ".pl", ".ps1", ".psd1", ".psm1", ".py", ".rb", ".sh",
+          ".vbe", ".vbs", ".wsf", ".zsh",
           ".cpl", ".dll", ".ocx", ".so",
           ".egambit", ".lnk", ".url",
           ".doc", ".docm", ".docx", ".dot", ".dotm", ".dotx", ".pdf", ".ppt", ".pptm", ".pptx", ".rtf",
@@ -375,10 +386,10 @@ stages:
           tehtris.edr.file.macro.behavior_status: '{{extract_macro_behaviors.message.behaviors.split("\n- ") | unique | list}}'
           tehtris.edr.file.macro.sha1: '{{extract_macro_behaviors.message.sha1.split("\n- ") | unique | list}}'
         filter: '{{extract_macro_behaviors.message.get("sha1") != None}}'
-      # a single behavior remains a string
+      # url.original only holds the first URL
       - set:
-          tehtris.edr.file.macro.behavior_status: "{{extract_info.message.behavior_status}}"
-          tehtris.edr.file.macro.sha1: "{{extract_info.message.macro_sha1}}"
+          tehtris.edr.file.urls: '{{extract_document_urls.message.urls.split("\n- ") | unique | list}}'
+        filter: '{{extract_document_urls.message.get("urls") != None}}'
       - set:
           tehtris.edr.antivirus.tags: '{{json_event.message.tags.split(", ")}}'
         filter: '{{json_event.message.tags != null and json_event.message.tags != ""}}'
