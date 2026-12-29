@@ -7,13 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-| Before update                                                           | After update                                               |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `action.properties` is of type `list[dict]`                             | `action.properties` is of type `dict` (no impact expected) |
-| `http.method: GET`                                                      | `http.method: GET` (no impact expected)                    |
-| `source.port`, `http.request.bytes`, `http.response.bytes` type `float` | type int                                                   |
+## [1.0.1] - 2026-12-29
 
 ### Fixed
 
-- Traffic logs: do not set `user.name`, `user.domain` and `user.email` from `user_name`, which can be any client input. The value is still available in `url.username`
-- Other logs: do not set `user.name` when `user_name` is empty or `Unknown`
+- Fix existing ECS fields:
+  - `user.domain`: do not map from raw field `user_name` for traffic logs, as it can be any client input (value still available in `url.username`)
+  - `user.email`: do not map from raw field `user_name` for traffic logs, as it can be any client input (value still available in `url.username`)
+  - `user.name`: do not map from raw field `user_name` for traffic logs, as it can be any client input (value still available in `url.username`), nor for other logs when it is empty or `Unknown`
+
+## [1.0.0] - 2024-03-11
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `http.request.bytes`: set type to `int`, previously `float`
+  - `http.request.method`: keep set to `GET` (no impact expected)
+  - `http.response.bytes`: set type to `int`, previously `float`
+  - `source.port`: set type to `int`, previously `float`
+- Fix existing custom fields:
+  - `action.properties`: set type to `dict`, previously `list[dict]` (no impact expected)
