@@ -122,7 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `tehtris.edr.host.os.architecture`
   - `tehtris.edr.host.os.release`
 - Fix existing ECS fields:
-  - `event.category`: set to `file` for `oletools`, `host` for `access_logs`, `newHost` and `usb`, `intrusion_detection` for `eventLog`, `vulnerability` for `criticalVuln` and `highVuln`, previously set to `process`
+  - `event.category`: set to `file` for `oletools`, `host` for `access_logs`, `newHost` and `usb`, `intrusion_detection` for `eventLog`, `vulnerability` for `criticalVuln` and `highVuln`, `registry` for the registry alerts, previously set to `process`
+  - `event.type`: set to `change` for the registry alerts, previously set to `info`
   - `process.executable`: map from `path` only when it is the image of the process, not a script, a library, a shortcut or a document
   - `process.name`: map from `path` only when it is the image of the process, not a script, a library, a shortcut or a document
   - `rule.name`: map from the rule of `description` or `matches__`, previously mapped to the policy

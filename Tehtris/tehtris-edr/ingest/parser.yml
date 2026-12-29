@@ -220,9 +220,10 @@ stages:
           "HKEY_USERS": "HKU"
         mapping:
           extract_registry.message.hive: registry.hive
+      # the policy is the one of the rule, or the first one when there is no rule
       - set:
           rule.name: '{{json_event.message.matches__ | selectattr("rules", "defined") | map(attribute="rules") | sum(start=[]) | map(attribute="name") | first}}'
-          rule.ruleset: '{{json_event.message.matches__ | map(attribute="policy_name") | first}}'
+          rule.ruleset: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_name") | first}}'
         filter: "{{json_event.message.matches__ | default([], true) | length > 0}}"
       - set:
           rule.name: "{{extract_info.message.rule}}"
@@ -266,6 +267,10 @@ stages:
         mapping:
           json_event.message.eventName: event.category
         fallback: ["process"]
+      - set:
+          event.category: ["registry"]
+          event.type: ["change"]
+        filter: "{{json_event.message.registry_key != null}}"
   set_threat_fields:
     actions:
       - set:
@@ -388,15 +393,15 @@ stages:
         filter: '{{extract_macro_behaviors.message.get("sha1") != None}}'
       # url.original only holds the first URL
       - set:
-          tehtris.edr.file.urls: '{{extract_document_urls.message.urls.split("\n- ") | unique | list}}'
+          tehtris.edr.file.urls: '{{extract_document_urls.message.urls.split("\n- ") | unique(case_sensitive=true) | list}}'
         filter: '{{extract_document_urls.message.get("urls") != None}}'
       - set:
           tehtris.edr.antivirus.tags: '{{json_event.message.tags.split(", ")}}'
         filter: '{{json_event.message.tags != null and json_event.message.tags != ""}}'
       - set:
           tehtris.edr.policy.rule_index: '{{json_event.message.matches__ | selectattr("rules", "defined") | map(attribute="rules") | sum(start=[]) | map(attribute="index") | first}}'
-          tehtris.edr.policy.type: '{{json_event.message.matches__ | map(attribute="policy_type") | first}}'
-          tehtris.edr.policy.uuid: '{{json_event.message.matches__ | map(attribute="policy_uuid") | first}}'
+          tehtris.edr.policy.type: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_type") | first}}'
+          tehtris.edr.policy.uuid: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_uuid") | first}}'
         filter: "{{json_event.message.matches__ | default([], true) | length > 0}}"
       - set:
           tehtris.edr.sandbox.score: '{{json_event.message.signatures | replace("%", "") | int}}'
