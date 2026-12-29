@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-29
+
 ### Fixed
 
-- Set `file.mtime`, `file.ctime` and `file.accessed` from `mtime`, `ctime` and `atime`
-- Read `process.start` from `pCreateDatetime`
+- Fix existing ECS fields:
+  - `file.accessed`: map from `atime`, previously mapped to `file.created`
+  - `file.ctime`: map from `ctime`
+  - `file.mtime`: map from `mtime`
+  - `process.start`: map from `pCreateDatetime`
