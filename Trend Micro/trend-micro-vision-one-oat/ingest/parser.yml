@@ -16,12 +16,15 @@ pipeline:
     external:
       name: date.parse
       properties:
-        input_field: "{{parsed_event.message.rt_utc}}"
+        input_field: "{{parsed_event.message.rt_utc or parsed_event.message.detail.rt_utc}}"
         output_field: datetime
-    filter: "{{parsed_event.message.scanType in ['exchange_mailbox_realtime_detection_logs', 'realtime_mailmeta-exchange']}}"
+    filter: "{{parsed_event.message.scanType in ['exchange_mailbox_realtime_detection_logs', 'realtime_mailmeta-exchange'] or (parsed_event.message.detail.scanType in ['exchange_mailbox_realtime_detection_logs', 'exchangeinline_mailbox_realtime_detection_logs', 'realtime_mailmeta-exchange'] and parsed_event.message.detail.rt_utc | length > 0)}}"
 
   - name: set_email_fields
     filter: "{{parsed_event.message.scanType in ['exchange_mailbox_realtime_detection_logs', 'realtime_mailmeta-exchange']}}"
+
+  - name: set_detail_email_fields
+    filter: "{{parsed_event.message.detail.scanType in ['exchange_mailbox_realtime_detection_logs', 'exchangeinline_mailbox_realtime_detection_logs', 'realtime_mailmeta-exchange']}}"
 
 stages:
   set_ecs_fields:
@@ -35,7 +38,7 @@ stages:
           "@timestamp": "{{parsed_event.message.detectedDateTime | to_rfc3339}}"
           action.properties.ScriptBlockText: "{{parsed_event.message.detail.objectRawDataStr}}"
           agent.id: "{{parsed_event.message.endpoint.agentGuid}}"
-          cloud.service.name: "{{parsed_event.message.cloudAppName}}"
+          cloud.service.name: "{{parsed_event.message.cloudAppName or parsed_event.message.detail.cloudAppName}}"
           destination.as.organization.name: "{{parsed_event.message.detail.dstIsp[0] if parsed_event.message.detail.dstIsp is iterable and parsed_event.message.detail.dstIsp is not string and parsed_event.message.detail.dstIsp | length > 0 else (parsed_event.message.detail.dstIsp if parsed_event.message.detail.dstIsp is string else none)}}"
           destination.domain: "{{parsed_event.message.detail.peerHost or parsed_event.message.detail.cccaDestination or parsed_event.message.detail.denyListHost}}"
           destination.geo.country_name: "{{(parsed_event.message.detail.dstCountry[0] if parsed_event.message.detail.dstCountry is iterable and parsed_event.message.detail.dstCountry is not string and parsed_event.message.detail.dstCountry | length > 0 else (parsed_event.message.detail.dstCountry if parsed_event.message.detail.dstCountry is string else none)) or (parsed_event.message.detail.peerIpCountry[0] if parsed_event.message.detail.peerIpCountry is iterable and parsed_event.message.detail.peerIpCountry is not string and parsed_event.message.detail.peerIpCountry | length > 0 else (parsed_event.message.detail.peerIpCountry if parsed_event.message.detail.peerIpCountry is string else none))}}"
@@ -50,7 +53,8 @@ stages:
           event.start: "{{parsed_event.message.detail.firstSeen | to_rfc3339}}"
           group.id: "{{parsed_event.message.detail.groupId}}"
           host.id: "{{parsed_event.message.detail.endpointGuid}}"
-          host.ip: "{{parsed_event.message.endpoint.ips}}"
+          host.ip: "{{(parsed_event.message.endpoint.ips or []) | select | list or none}}"
+          host.mac: "{{(parsed_event.message.detail.endpointMacAddress or []) | select | list or none}}"
           host.name: "{{parsed_event.message.endpoint.endpointName or parsed_event.message.detail.interestedHost or parsed_event.message.detail.shost}}"
           host.os.full: "{{parsed_event.message.detail.osDescription}}"
           host.os.name: "{{parsed_event.message.detail.osName}}"
@@ -58,35 +62,9 @@ stages:
           network.application: "{{parsed_event.message.detail.app}}"
           observer.name: "{{parsed_event.message.detail.dvchost}}"
           observer.product: "{{parsed_event.message.get('detail', {}).get('dvchost', 'Vision One')}}"
-          organization.id: "{{parsed_event.message.orgId}}"
-          process.command_line: "{{parsed_event.message.detail.objectCmd}}"
-          process.executable: "{{parsed_event.message.detail.ObjectFilePath or parsed_event.message.detail.objectFilePath or parsed_event.message.detail.filePathName}}"
-          process.hash.md5: "{{parsed_event.message.detail.ObjectFileHashMd5}}"
-          process.hash.sha1: "{{parsed_event.message.detail.ObjectFileHashSha1}}"
-          process.hash.sha256: "{{parsed_event.message.detail.ObjectFileHashSha256}}"
-          process.name: "{{parsed_event.message.detail.processName | basename or parsed_event.message.detail.ObjectName | basename}}"
-          process.parent.command_line: "{{parsed_event.message.detail.processCmd}}"
-          process.parent.executable: "{{parsed_event.message.detail.processFilePath}}"
-          process.parent.hash.md5: "{{parsed_event.message.detail.processFileHashMd5}}"
-          process.parent.hash.sha1: "{{parsed_event.message.detail.processFileHashSha1}}"
-          process.parent.hash.sha256: "{{parsed_event.message.detail.processFileHashSha256}}"
-          process.parent.parent.command_line: "{{parsed_event.message.detail.parentCmd}}"
-          process.parent.parent.executable: "{{parsed_event.message.detail.parentFilePath}}"
-          process.parent.parent.hash.md5: "{{parsed_event.message.detail.parentFileHashMd5}}"
-          process.parent.parent.hash.sha1: "{{parsed_event.message.detail.parentFileHashSha1}}"
-          process.parent.parent.hash.sha256: "{{parsed_event.message.detail.parentFileHashSha256}}"
-          process.parent.parent.name: "{{parsed_event.message.detail.parentName | basename}}"
-          process.parent.parent.pid: "{{parsed_event.message.detail.parentPid}}"
-          process.parent.parent.start: "{{parsed_event.message.detail.parentLaunchTime | to_rfc3339}}"
-          process.parent.parent.user.domain: "{{parsed_event.message.detail.parentUserDomain}}"
-          process.parent.parent.user.name: "{{parsed_event.message.detail.parentUser}}"
-          process.parent.pid: "{{parsed_event.message.detail.processPid}}"
-          process.parent.start: "{{parsed_event.message.detail.processLaunchTime | to_rfc3339}}"
-          process.parent.user.domain: "{{parsed_event.message.detail.processUserDomain}}"
-          process.parent.user.name: "{{parsed_event.message.detail.processUser}}"
-          process.pid: "{{parsed_event.message.detail.objectPid}}"
+          organization.id: "{{parsed_event.message.orgId or parsed_event.message.detail.orgId}}"
           rule.name: "{{parsed_event.message.ruleName or parsed_event.message.detail.ruleName or (parsed_event.message.filters | map(attribute='name') | list | first if parsed_event.message.filters and parsed_event.message.filters | length > 0 else none)}}"
-          rule.ruleset: "{{parsed_event.message.policyName}}"
+          rule.ruleset: "{{parsed_event.message.policyName or parsed_event.message.detail.policyName}}"
           source.as.organization.name: "{{parsed_event.message.detail.srcIsp[0] if parsed_event.message.detail.srcIsp is iterable and parsed_event.message.detail.srcIsp is not string and parsed_event.message.detail.srcIsp | length > 0 else (parsed_event.message.detail.srcIsp if parsed_event.message.detail.srcIsp is string else none)}}"
           source.geo.city_name: "{{parsed_event.message.detail.srcCity[0] if parsed_event.message.detail.srcCity is iterable and parsed_event.message.detail.srcCity is not string and parsed_event.message.detail.srcCity | length > 0 else (parsed_event.message.detail.srcCity if parsed_event.message.detail.srcCity is string else none)}}"
           source.geo.country_name: "{{parsed_event.message.detail.srcCountry[0] if parsed_event.message.detail.srcCountry is iterable and parsed_event.message.detail.srcCountry is not string and parsed_event.message.detail.srcCountry | length > 0 else (parsed_event.message.detail.srcCountry if parsed_event.message.detail.srcCountry is string else none)}}"
@@ -98,12 +76,126 @@ stages:
           user.domain: "{{parsed_event.message.detail.objectUserDomain or parsed_event.message.detail.domainName}}"
           user.name: "{{parsed_event.message.detail.objectUser or parsed_event.message.detail.suid or parsed_event.message.detail.dUser1}}"
 
-      # `object*` fields describe the process only for process creation events
+      # Process creation: `object*` is the created process and `process*` its parent
       - set:
+          process.command_line: "{{parsed_event.message.detail.objectCmd}}"
+          process.executable: "{{parsed_event.message.detail.ObjectFilePath or parsed_event.message.detail.objectFilePath}}"
           process.hash.md5: "{{parsed_event.message.detail.ObjectFileHashMd5 or parsed_event.message.detail.objectFileHashMd5}}"
           process.hash.sha1: "{{parsed_event.message.detail.ObjectFileHashSha1 or parsed_event.message.detail.objectFileHashSha1}}"
           process.hash.sha256: "{{parsed_event.message.detail.ObjectFileHashSha256 or parsed_event.message.detail.objectFileHashSha256}}"
+          process.name: "{{(parsed_event.message.detail.ObjectName or parsed_event.message.detail.objectName or parsed_event.message.detail.ObjectFilePath or parsed_event.message.detail.objectFilePath) | basename}}"
+          process.pid: "{{parsed_event.message.detail.objectPid}}"
+          process.start: "{{parsed_event.message.detail.objectLaunchTime | to_rfc3339}}"
+          process.user.domain: "{{parsed_event.message.detail.objectUserDomain}}"
+          process.user.name: "{{parsed_event.message.detail.objectUser}}"
+          process.parent.command_line: "{{parsed_event.message.detail.processCmd}}"
+          process.parent.executable: "{{parsed_event.message.detail.processFilePath}}"
+          process.parent.hash.md5: "{{parsed_event.message.detail.processFileHashMd5}}"
+          process.parent.hash.sha1: "{{parsed_event.message.detail.processFileHashSha1}}"
+          process.parent.hash.sha256: "{{parsed_event.message.detail.processFileHashSha256}}"
+          process.parent.name: "{{parsed_event.message.detail.processName | basename}}"
+          process.parent.pid: "{{parsed_event.message.detail.processPid}}"
+          process.parent.start: "{{parsed_event.message.detail.processLaunchTime | to_rfc3339}}"
+          process.parent.user.domain: "{{parsed_event.message.detail.processUserDomain}}"
+          process.parent.user.name: "{{parsed_event.message.detail.processUser}}"
+          process.parent.parent.command_line: "{{parsed_event.message.detail.parentCmd}}"
+          process.parent.parent.executable: "{{parsed_event.message.detail.parentFilePath}}"
+          process.parent.parent.hash.md5: "{{parsed_event.message.detail.parentFileHashMd5}}"
+          process.parent.parent.hash.sha1: "{{parsed_event.message.detail.parentFileHashSha1}}"
+          process.parent.parent.hash.sha256: "{{parsed_event.message.detail.parentFileHashSha256}}"
+          process.parent.parent.name: "{{parsed_event.message.detail.parentName | basename}}"
+          process.parent.parent.pid: "{{parsed_event.message.detail.parentPid}}"
+          process.parent.parent.start: "{{parsed_event.message.detail.parentLaunchTime | to_rfc3339}}"
+          process.parent.parent.user.domain: "{{parsed_event.message.detail.parentUserDomain}}"
+          process.parent.parent.user.name: "{{parsed_event.message.detail.parentUser}}"
         filter: "{{parsed_event.message.detail.eventId | string == '1' and parsed_event.message.detail.eventSubId | string == '2'}}"
+
+      # Other events: `process*` is the acting process and `object*` its target
+      - set:
+          process.command_line: "{{parsed_event.message.detail.processCmd}}"
+          process.executable: "{{parsed_event.message.detail.processFilePath}}"
+          process.hash.md5: "{{parsed_event.message.detail.processFileHashMd5}}"
+          process.hash.sha1: "{{parsed_event.message.detail.processFileHashSha1}}"
+          process.hash.sha256: "{{parsed_event.message.detail.processFileHashSha256}}"
+          process.name: "{{parsed_event.message.detail.processName | basename}}"
+          process.pid: "{{parsed_event.message.detail.processPid}}"
+          process.start: "{{parsed_event.message.detail.processLaunchTime | to_rfc3339}}"
+          process.user.domain: "{{parsed_event.message.detail.processUserDomain}}"
+          process.user.name: "{{parsed_event.message.detail.processUser}}"
+          process.parent.command_line: "{{parsed_event.message.detail.parentCmd}}"
+          process.parent.executable: "{{parsed_event.message.detail.parentFilePath}}"
+          process.parent.hash.md5: "{{parsed_event.message.detail.parentFileHashMd5}}"
+          process.parent.hash.sha1: "{{parsed_event.message.detail.parentFileHashSha1}}"
+          process.parent.hash.sha256: "{{parsed_event.message.detail.parentFileHashSha256}}"
+          process.parent.name: "{{parsed_event.message.detail.parentName | basename}}"
+          process.parent.pid: "{{parsed_event.message.detail.parentPid}}"
+          process.parent.start: "{{parsed_event.message.detail.parentLaunchTime | to_rfc3339}}"
+          process.parent.user.domain: "{{parsed_event.message.detail.parentUserDomain}}"
+          process.parent.user.name: "{{parsed_event.message.detail.parentUser}}"
+        filter: "{{not (parsed_event.message.detail.eventId | string == '1' and parsed_event.message.detail.eventSubId | string == '2')}}"
+
+      # Module load: `object*` is the loaded module
+      - set:
+          dll.hash.md5: "{{parsed_event.message.detail.objectFileHashMd5}}"
+          dll.hash.sha1: "{{parsed_event.message.detail.objectFileHashSha1}}"
+          dll.hash.sha256: "{{parsed_event.message.detail.objectFileHashSha256}}"
+          dll.name: "{{parsed_event.message.detail.objectFilePath | basename}}"
+          dll.path: "{{parsed_event.message.detail.objectFilePath}}"
+        filter: "{{parsed_event.message.detail.eventId | string == '1' and parsed_event.message.detail.eventSubId | string == '4'}}"
+
+      - set:
+          file.created: "{{parsed_event.message.detail.objectFileCreation | to_rfc3339}}"
+          file.hash.md5: "{{parsed_event.message.detail.ObjectFileHashMd5 or parsed_event.message.detail.objectFileHashMd5}}"
+          file.hash.sha1: "{{parsed_event.message.detail.ObjectFileHashSha1 or parsed_event.message.detail.objectFileHashSha1}}"
+          file.hash.sha256: "{{parsed_event.message.detail.ObjectFileHashSha256 or parsed_event.message.detail.objectFileHashSha256 or parsed_event.message.detail.fileHashSha256}}"
+          file.mtime: "{{parsed_event.message.detail.objectFileModifiedTime | to_rfc3339}}"
+          file.name: "{{(parsed_event.message.detail.ObjectFilePath or parsed_event.message.detail.objectFilePath) | basename}}"
+          file.path: "{{parsed_event.message.detail.ObjectFilePath or parsed_event.message.detail.objectFilePath or parsed_event.message.detail.fullPath or parsed_event.message.detail.filePathName}}"
+          file.size: "{{parsed_event.message.detail.objectFileSize}}"
+        filter: "{{not (parsed_event.message.detail.eventId | string == '1' and parsed_event.message.detail.eventSubId | string in ['2', '4'])}}"
+
+      - set:
+          file.size: "{{parsed_event.message.detail.fileSize}}"
+        filter: "{{parsed_event.message.detail.fullPath | length > 0}}"
+
+      - set:
+          registry.data.strings: "{{[parsed_event.message.detail.objectRegistryData] if parsed_event.message.detail.objectRegistryData else none}}"
+          registry.hive: "{{parsed_event.message.detail.objectRegistryKeyHandle.split('\\\\')[0]}}"
+          registry.key: "{{parsed_event.message.detail.objectRegistryKeyHandle.split('\\\\')[1:] | join('\\\\')}}"
+          registry.path: "{{[parsed_event.message.detail.objectRegistryKeyHandle, parsed_event.message.detail.objectRegistryValue] | select | join('\\\\')}}"
+          registry.value: "{{parsed_event.message.detail.objectRegistryValue}}"
+        filter: "{{parsed_event.message.detail.objectRegistryKeyHandle | length > 0}}"
+
+      - set:
+          user.email: "{{parsed_event.message.detail.principalName if '@' in parsed_event.message.detail.principalName else none}}"
+          user.id: "{{parsed_event.message.detail.userId}}"
+          user.name: "{{parsed_event.message.detail.principalName}}"
+        filter: "{{parsed_event.message.detail.principalName | length > 0}}"
+
+      # Windows event
+      - set:
+          event.code: "{{parsed_event.message.detail.winEventId}}"
+          event.provider: "{{parsed_event.message.detail.providerName}}"
+        filter: "{{parsed_event.message.detail.providerName | length > 0}}"
+
+      # `mailSenderIp` writes IPv6 addresses as 32 hexadecimal digits separated by dots
+      - set:
+          source.ip: >
+            {%- set ip = parsed_event.message.detail.mailSenderIp -%}
+            {%- if not ip | is_ipaddress -%}
+              {%- set ip = ip | replace('.', '') | batch(4) | map('join') | join(':') -%}
+            {%- endif -%}
+            {%- if ip | is_ipaddress -%}{{ ip }}{%- endif -%}
+        filter: "{{parsed_event.message.detail.mailSenderIp | length > 0}}"
+
+      # AWS CloudTrail: `sourceIPAddress` is a service name when the call comes from AWS
+      - set:
+          cloud.account.id: "{{parsed_event.message.detail.recipientAccountId}}"
+          cloud.region: "{{parsed_event.message.detail.awsRegion}}"
+          event.action: "{{parsed_event.message.detail.eventName}}"
+          source.ip: "{{parsed_event.message.detail.sourceIPAddress if parsed_event.message.detail.sourceIPAddress | is_ipaddress else none}}"
+          user_agent.original: "{{parsed_event.message.detail.userAgent}}"
+        filter: "{{parsed_event.message.source == 'thirdPartyLogData' and parsed_event.message.detail.vendor == 'AWS'}}"
 
       - set:
           action.properties.ScriptBlockSize: >-
@@ -121,22 +213,41 @@ stages:
         filter: "{{parsed_event.message.act | length > 0 }}"
 
       - set:
-          threat.tactic.id: "{{parsed_event.message.filters | map(attribute='mitreTacticIds') | list | sum(start = [])}}"
+          event.action: "{{parsed_event.message.detail.act[0]}}"
+        filter: "{{parsed_event.message.detail.act | length > 0}}"
+
+      - set:
+          event.outcome: "success"
+        filter: "{{parsed_event.message.detail.actResult and parsed_event.message.detail.actResult[0] == 'Successful'}}"
+
+      # A filter without MITRE ATT&CK value has an empty string instead of a list
+      - set:
+          threat.tactic.id: >
+            {%- set ids -%}
+            {%- for item in parsed_event.message.filters if item.mitreTacticIds is not string -%}
+              {%- for id in item.mitreTacticIds or [] if id -%}{{ id | tojson }},{%- endfor -%}
+            {%- endfor -%}
+            {%- endset -%}
+            {%- set ids = ('[' ~ ids[:-1] ~ ']') | from_json | unique | list -%}
+            {%- if ids | length > 0 -%}{{ ids | tojson }}{%- endif -%}
 
           threat.technique.id: >
-            {%- set ids = [] -%}
-            {%- for item in parsed_event.message.filters | map(attribute='mitreTechniqueIds') | list | sum(start = []) -%}
-              {%- if "." not in item -%}{%- set ids = ids.append(item) -%}{%- endif -%}
+            {%- set ids -%}
+            {%- for item in parsed_event.message.filters if item.mitreTechniqueIds is not string -%}
+              {%- for id in item.mitreTechniqueIds or [] if id and '.' not in id -%}{{ id | tojson }},{%- endfor -%}
             {%- endfor -%}
+            {%- endset -%}
+            {%- set ids = ('[' ~ ids[:-1] ~ ']') | from_json | unique | list -%}
             {%- if ids | length > 0 -%}{{ ids | tojson }}{%- endif -%}
 
           threat.technique.subtechnique.id: >
-            {%- set ids = [] -%}
-            {%- for item in parsed_event.message.filters | map(attribute='mitreTechniqueIds') | list | sum(start = []) -%}
-              {%- if "." in item -%}{%- set ids = ids.append(item) -%}{%- endif -%}
+            {%- set ids -%}
+            {%- for item in parsed_event.message.filters if item.mitreTechniqueIds is not string -%}
+              {%- for id in item.mitreTechniqueIds or [] if id and '.' in id -%}{{ id | tojson }},{%- endfor -%}
             {%- endfor -%}
+            {%- endset -%}
+            {%- set ids = ('[' ~ ids[:-1] ~ ']') | from_json | unique | list -%}
             {%- if ids | length > 0 -%}{{ ids | tojson }}{%- endif -%}
-
         filter: "{{parsed_event.message.filters | length > 0 }}"
 
   set_custom_fields:
@@ -145,15 +256,19 @@ stages:
           trendmicro.visionone.oat.attackphase.source: "{{parsed_event.message.detail.sAttackPhase}}"
           trendmicro.visionone.oat.attackphase.target: "{{parsed_event.message.detail.pAttackPhase}}"
           trendmicro.visionone.oat.count: "{{parsed_event.message.detail.cnt | int}}"
-          trendmicro.visionone.oat.detectionType: "{{parsed_event.message.detectionType}}"
-          trendmicro.visionone.oat.eventId: "{{parsed_event.message.eventId}}"
-          trendmicro.visionone.oat.eventName: "{{parsed_event.message.eventName}}"
-          trendmicro.visionone.oat.eventSubName: "{{parsed_event.message.eventSubName}}"
+          trendmicro.visionone.oat.detectionType: "{{parsed_event.message.detectionType or parsed_event.message.detail.detectionType}}"
+          trendmicro.visionone.oat.eventId: "{{parsed_event.message.eventId or parsed_event.message.detail.eventId}}"
+          trendmicro.visionone.oat.eventName: "{{parsed_event.message.eventName or parsed_event.message.detail.eventName}}"
+          trendmicro.visionone.oat.eventSubName: "{{parsed_event.message.eventSubName or parsed_event.message.detail.eventSubName}}"
           trendmicro.visionone.oat.filter.id: "{{parsed_event.message.detail.ruleId | string}}"
           trendmicro.visionone.oat.malName: "{{parsed_event.message.detail.malName}}"
           trendmicro.visionone.oat.malType: "{{parsed_event.message.detail.malType}}"
+          trendmicro.visionone.oat.meta_type: "{{parsed_event.message.detail.metaType}}"
+          trendmicro.visionone.oat.risk_confidence_level: "{{parsed_event.message.detail.riskConfidenceLevel}}"
           trendmicro.visionone.oat.riskLevel: "{{parsed_event.message.riskLevel or parsed_event.message.detail.filterRiskLevel or (parsed_event.message.filters | map(attribute='riskLevel') | list | join(', ') if parsed_event.message.filters and parsed_event.message.filters | length > 0 else none) or parsed_event.message.detail.severity}}"
+          trendmicro.visionone.oat.rule_type: "{{parsed_event.message.detail.ruleType}}"
           trendmicro.visionone.oat.threatType: "{{parsed_event.message.detail.threatType}}"
+          trendmicro.visionone.oat.windows_event.channel: "{{parsed_event.message.detail.channel | trim if parsed_event.message.detail.channel else none}}"
 
       - set:
           trendmicro.visionone.oat.filter.id: "{{(parsed_event.message.filters | map(attribute='id') | list | first) | string}}"
@@ -181,3 +296,40 @@ stages:
               {%- endfor -%}
             ]
         filter: "{{parsed_event.message.attachment | length > 0}}"
+
+  # Recent events nest the email fields under `detail`
+  set_detail_email_fields:
+    actions:
+      - set:
+          email.cc.address: "{{parsed_event.message.detail.mailCcAddresses}}"
+          email.from.address: "{{parsed_event.message.detail.suser or parsed_event.message.detail.mailFromAddresses}}"
+          email.local_id: "{{parsed_event.message.detail.msgUuid}}"
+          email.message_id: "{{parsed_event.message.detail.msgId or parsed_event.message.detail.mailMsgId}}"
+          email.subject: "{{parsed_event.message.detail.mailMsgSubject}}"
+          email.to.address: "{{parsed_event.message.detail.duser or parsed_event.message.detail.mailToAddresses}}"
+          email.x_mailer: "{{parsed_event.message.detail.mailXMailer}}"
+
+      - set:
+          email.delivery_timestamp: "{{parse_email_date.datetime}}"
+        filter: "{{parsed_event.message.detail.rt_utc | length > 0}}"
+
+      # `Mail Body` is not an attachment: the detection comes from the body of the email
+      - set:
+          email.attachments: >
+            {%- set detail = parsed_event.message.detail -%}
+            {%- set items -%}
+            {%- for name in detail.attachmentFileName -%}
+              {%- set md5 = (detail.attachmentMd5 or [])[loop.index0] -%}
+              {%- set sha1 = (detail.attachmentFileHashes or [])[loop.index0] -%}
+              {%- set sha256 = (detail.attachmentSha256 or [])[loop.index0] -%}
+              {%- if name != 'Mail Body' -%}
+                {"file": {"name": {{ name | tojson }}, "hash": {
+                  {%- if md5 -%}"md5": "{{ md5 }}",{%- endif -%}
+                  {%- if sha256 -%}"sha256": "{{ sha256 }}",{%- endif -%}
+                  {%- if sha1 -%}"sha1": "{{ sha1 }}"{%- endif -%}
+                }}},
+              {%- endif -%}
+            {%- endfor -%}
+            {%- endset -%}
+            {%- if items | trim -%}[{{ items }}]{%- endif -%}
+        filter: "{{parsed_event.message.detail.attachmentFileName | length > 0}}"
