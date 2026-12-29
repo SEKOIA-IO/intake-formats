@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-28
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `destination.user.name`: keep only the login when users are written as `Display Name (login)`, and leave the name empty when there are several users
+  - `source.user.name`: keep only the login when users are written as `Display Name (login)`, and leave the name empty when there are several users
+
 ## [1.0.6] - 2026-12-21
 
 ### Added
