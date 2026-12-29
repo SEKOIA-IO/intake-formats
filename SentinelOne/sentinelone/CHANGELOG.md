@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Parse new ECS fields:
   - `event.url`: map from `data.alertUrl` (activity `16000`)
+  - `rule.author`: map from `data.userName` in the alerts of custom rules (activities `3608` and `3757`)
 - Parse new custom fields:
   - `sentinelone.data.alert.description`
   - `sentinelone.data.alert.detected_at`
@@ -28,3 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Extend parsing of existing ECS fields:
   - `event.action`: name the activities `3757` (new alert of a scheduled rule) and `16000` (new alert)
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `process.parent.pid`: leave out `0`, sent when no process is involved
+  - `process.pid`: leave out `0`, sent when no process is involved
+  - `related.user`: stop adding the author of the rule, now in `rule.author`, in the alerts of custom rules (activities `3608` and `3757`)
+  - `user.id`: stop setting it with the author of the rule in the alerts of custom rules (activities `3608` and `3757`)
+  - `user.name`: stop setting it with the author of the rule, now in `rule.author`, in the alerts of custom rules (activities `3608` and `3757`)
