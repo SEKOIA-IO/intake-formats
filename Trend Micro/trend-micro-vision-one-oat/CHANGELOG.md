@@ -9,12 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.2] - 2026-12-29
 
+### Added
+
+- Add test fixtures from real anonymized events covering account, data loss prevention, email metadata, suspicious message and web threat detections
+
+### Changed
+
+- Rename test fixtures by topic (`test_<topic>_00X.json`)
+
 ### Fixed
 
 - Fix existing ECS fields:
-  - `process.hash.md5`: map raw field `detail.objectFileHashMd5` in addition to `detail.ObjectFileHashMd5`
-  - `process.hash.sha1`: map raw field `detail.objectFileHashSha1` in addition to `detail.ObjectFileHashSha1`
-  - `process.hash.sha256`: map raw field `detail.objectFileHashSha256` in addition to `detail.ObjectFileHashSha256`
+  - `process.hash.md5`: map raw field `detail.objectFileHashMd5` in addition to `detail.ObjectFileHashMd5` on process creation events
+  - `process.hash.sha1`: map raw field `detail.objectFileHashSha1` in addition to `detail.ObjectFileHashSha1` on process creation events
+  - `process.hash.sha256`: map raw field `detail.objectFileHashSha256` in addition to `detail.ObjectFileHashSha256` on process creation events
 
 ## [1.0.1] - 2026-11-16
 
