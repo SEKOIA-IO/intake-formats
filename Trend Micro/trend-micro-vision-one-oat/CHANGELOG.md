@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `registry.path`: map from raw fields `detail.objectRegistryKeyHandle` and `detail.objectRegistryValue`
   - `registry.value`: map from raw field `detail.objectRegistryValue`
   - `user.email`: map from raw field `detail.principalName` when it is an email address
-  - `user.id`: map from raw field `detail.userId` on account events
+  - `user.id`: map from raw field `detail.userId`
   - `user_agent.original`: map from raw field `detail.userAgent` on AWS CloudTrail events
 - Parse new custom fields:
   - `process.user.domain`: map from raw field `detail.objectUserDomain` on process creation events, `detail.processUserDomain` on other events
@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `email.subject`: map from raw field `detail.mailMsgSubject`
   - `email.to.address`: map from raw field `detail.duser` or `detail.mailToAddresses`
   - `event.action`: map from raw field `detail.act`, or `detail.eventName` on AWS CloudTrail events
+  - `event.category`: set to `email` on email events with fields nested under `detail`
   - `event.provider`: map from raw field `detail.providerName` on Windows events
   - `file.name`: map from the file name of raw field `detail.objectFilePath`
   - `organization.id`: map from raw field `detail.orgId` in addition to `orgId`
