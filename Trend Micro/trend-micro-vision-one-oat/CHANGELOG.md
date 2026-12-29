@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-29
+
 ### Fixed
 
-- Read `process.hash.*` from `detail.objectFileHash*` as well
+- Fix existing ECS fields:
+  - `process.hash.md5`: map raw field `detail.objectFileHashMd5` in addition to `detail.ObjectFileHashMd5`
+  - `process.hash.sha1`: map raw field `detail.objectFileHashSha1` in addition to `detail.ObjectFileHashSha1`
+  - `process.hash.sha256`: map raw field `detail.objectFileHashSha256` in addition to `detail.ObjectFileHashSha256`
 
 ## [1.0.1] - 2026-11-16
 
