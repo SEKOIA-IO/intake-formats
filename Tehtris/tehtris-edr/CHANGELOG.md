@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `tehtris.edr.file.macro.total_count`
   - `tehtris.edr.file.publisher`
   - `tehtris.edr.file.signature_type`
+  - `tehtris.edr.file.urls`
   - `tehtris.edr.policy.rule_index`
   - `tehtris.edr.policy.type`
   - `tehtris.edr.policy.uuid`
@@ -125,6 +126,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `process.executable`: map from `path` only when it is the image of the process, not a script, a library, a shortcut or a document
   - `process.name`: map from `path` only when it is the image of the process, not a script, a library, a shortcut or a document
   - `rule.name`: map from the rule of `description` or `matches__`, previously mapped to the policy
+- Fix existing custom fields:
+  - `tehtris.edr.file.macro.behavior_status`: set to the list of all the behaviors, previously only a string
+  - `tehtris.edr.file.macro.sha1`: set to the list of all the hashes, previously only the first one
 - Fix the manifest description
 - Fix the smart descriptions of the antivirus and PowerShell alerts
 
