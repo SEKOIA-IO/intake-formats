@@ -53,10 +53,12 @@ pipeline:
           APM_HEADER: "%{APM_HEADER_1}|%{APM_HEADER_2}"
           APM_HEADER_1: '(%{DATA:date} %{TIME:time} %{IPORHOST:source_domain} )?%{DATA:action_type} %{DATA}\[\d*\]:\s*(\d*:\d*: )'
           APM_HEADER_2: '%{WORD:action_type}\[\d*\]:\s*(\d*:\d*: )'
-          APM_PAYLOAD: "%{APM_PAYLOAD_USER}|%{APM_PAYLOAD_USER_AUTH_WITH_DOMAIN}|%{APM_PAYLOAD_USER_AUTH}|%{APM_PAYLOAD_NEW_SESSION}|%{APM_PAYLOAD_ACCESS}|%{APM_PAYLOAD_USER_CLIENT_IP}|%{APM_PAYLOAD_USER_CLIENT_USERAGENT}|%{APM_PAYLOAD_USER_CLIENT_USERAGENT_2}|%{APM_PAYLOAD_SESSION_STATS}|%{APM_PAYLOAD_POLICY_RESULT}|%{APM_PAYLOAD_DEFAULT}"
+          APM_PAYLOAD: "%{APM_PAYLOAD_USER}|%{APM_PAYLOAD_USER_AUTH_WITH_DOMAIN}|%{APM_PAYLOAD_USER_AUTH}|%{APM_PAYLOAD_USER_AUTH_FAILED_WITH_DOMAIN}|%{APM_PAYLOAD_USER_AUTH_FAILED}|%{APM_PAYLOAD_NEW_SESSION}|%{APM_PAYLOAD_ACCESS}|%{APM_PAYLOAD_USER_CLIENT_IP}|%{APM_PAYLOAD_USER_CLIENT_USERAGENT}|%{APM_PAYLOAD_USER_CLIENT_USERAGENT_2}|%{APM_PAYLOAD_SESSION_STATS}|%{APM_PAYLOAD_POLICY_RESULT}|%{APM_PAYLOAD_DEFAULT}"
           APM_PAYLOAD_USER: "Username '%{DATA:user_name}'"
           APM_PAYLOAD_USER_AUTH: ".*authenticate with '%{DATA:user_name}'.*"
           APM_PAYLOAD_USER_AUTH_WITH_DOMAIN: ".*authenticate with '%{DATA:user_name}@%{DATA:user_domain}'.*"
+          APM_PAYLOAD_USER_AUTH_FAILED: "(?P<msg>%{WORD} module: authentication with '%{DATA:user_name}' failed.*)"
+          APM_PAYLOAD_USER_AUTH_FAILED_WITH_DOMAIN: "(?P<msg>%{WORD} module: authentication with '%{DATA:user_name}@(?P<user_domain>[^'@]+)' failed.*)"
           APM_PAYLOAD_NEW_SESSION: 'New session from \s*client IP %{IP:src_ip} \(%{DATA}\) at VIP %{IP:dest_ip}.*'
           APM_PAYLOAD_ACCESS: "Following rule '%{DATA:rule_name}' from item '%{DATA:rule_item}' to %{DATA} '%{DATA}'"
           APM_PAYLOAD_USER_CLIENT_IP: "(?P<msg>session.user.clientip is %{IP:src_ip})"
@@ -389,6 +391,20 @@ stages:
       - set:
           event.outcome: "failure"
         filter: "{{parse_grok_event.message.APM_PAYLOAD | re_match('.*failed.*') == True }}"
+
+      # The username submitted on the logon page, or an authentication without a recognized result
+      - set:
+          event.outcome: "unknown"
+        filter: "{{parse_grok_event.message.APM_PAYLOAD_USER != None or parse_grok_event.message.APM_PAYLOAD_USER_AUTH != None or parse_grok_event.message.APM_PAYLOAD_USER_AUTH_WITH_DOMAIN != None}}"
+
+      # Read the result after the username, as the username itself may contain any word
+      - set:
+          event.outcome: "success"
+        filter: '{{parse_grok_event.message.APM_PAYLOAD | re_match(".*authenticate with ''.*'' successful.*") == True}}'
+
+      - set:
+          event.outcome: "failure"
+        filter: '{{parse_grok_event.message.APM_PAYLOAD | re_match(".*authenticate with ''.*'' failed.*") == True}}'
 
       - set:
           event.type: ["start"]
