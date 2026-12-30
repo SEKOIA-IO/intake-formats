@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `dll.pe.imphash`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `file.hash.sha384`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `file.hash.sha512`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `file.pe.imphash`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `process.pe.imphash`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `related.hash`: leave out hashes made only of zeros, sent when the hash is unknown
+- Fix existing custom fields:
+  - `dll.hash.imphash`: leave out hashes made only of zeros, sent when the hash is unknown
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
