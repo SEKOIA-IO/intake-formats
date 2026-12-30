@@ -1,6 +1,5 @@
 import argparse
 import os
-import subprocess
 import sys
 import json
 from pathlib import Path
@@ -8,6 +7,9 @@ from pathlib import Path
 from validators.constants import CheckResult
 from validators.format import FormatValidator
 from validators.module import ModuleValidator
+
+sys.path.append(str(Path(__file__).parent.parent))
+from helpers import changed_files  # in utils/, that `python checks` does not search
 
 INTAKES_PATH = Path(__file__).parent.parent.parent
 
@@ -176,11 +178,9 @@ def main():
     intake_formats = None
 
     if args.changes:
-        result = subprocess.run(["git", "diff", "--name-only", "origin/develop"], capture_output=True)
         changed_modules = set()
         changed_formats = set()
-        for changed_file in result.stdout.splitlines():
-            changed_file = changed_file.decode()
+        for changed_file in changed_files():
             parts = changed_file.split("/")
 
             if "utils/checks/" in changed_file:

@@ -2,10 +2,10 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import urllib.parse
 
 from conftest import IntakeTestManager
+from helpers import changed_files
 
 INTAKES_PATH = os.path.dirname(os.path.dirname(__file__))
 
@@ -113,7 +113,8 @@ class SmartDescriptionManager(IntakeTestManager):
 
                     test_label = test
                     if prsha:
-                        test_url = "https://github.com/SEKOIA-IO/intake-formats/blob/%s/%s" % (
+                        test_url = "https://github.com/%s/blob/%s/%s" % (
+                            os.environ.get("GITHUB_REPOSITORY", "SEKOIA-IO/intake-formats"),
                             prsha,
                             urllib.parse.quote(test),
                         )
@@ -149,9 +150,7 @@ if __name__ == "__main__":
         changed_modules = set()
         changed_formats = set()
 
-        result = subprocess.run(["git", "diff", "--name-only", "origin/develop"], capture_output=True)
-        for changed_file in result.stdout.splitlines():
-            changed_file = changed_file.decode()
+        for changed_file in changed_files():
             parts = changed_file.split("/")
 
             if parts[-1] in ["conftest.py", "test_formats.py"]:

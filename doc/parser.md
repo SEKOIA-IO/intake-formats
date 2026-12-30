@@ -658,7 +658,7 @@ Example:
 
 ## Inspirations
 
-- See [Azure Front Door parser](https://github.com/SEKOIA-IO/intake-formats/blob/main/Azure/azure-front-door/ingest/parser.yml) as an introduction.
-- See [AWS Flow logs parser](https://github.com/SEKOIA-IO/intake-formats/blob/main/AWS/aws-flow-logs/ingest/parser.yml) for textual extraction.
-- See [Wallix Bastion parser](https://github.com/SEKOIA-IO/intake-formats/blob/main/Wallix/wallix-bastion/ingest/parser.yml) for filters usage.
-- See [ProofPoint TAP parser](https://github.com/SEKOIA-IO/intake-formats/blob/main/ProofPoint/proofpoint-tap/ingest/parser.yml#L59-L110) and [Azure Windows parser](https://github.com/SEKOIA-IO/intake-formats/blob/main/Azure/azure-windows/ingest/parser.yml) for complex parsers.
+- See [Azure Front Door parser](https://github.com/SEKOIA-IO/intake-formats/blob/production/Azure/azure-front-door/ingest/parser.yml) as an introduction.
+- See [AWS Flow logs parser](https://github.com/SEKOIA-IO/intake-formats/blob/production/AWS/aws-flow-logs/ingest/parser.yml) for textual extraction.
+- See [Wallix Bastion parser](https://github.com/SEKOIA-IO/intake-formats/blob/production/Wallix/wallix-bastion/ingest/parser.yml) for filters usage.
+- See [ProofPoint TAP parser](https://github.com/SEKOIA-IO/intake-formats/blob/production/ProofPoint/proofpoint-tap/ingest/parser.yml#L59-L110) and [Azure Windows parser](https://github.com/SEKOIA-IO/intake-formats/blob/production/Azure/azure-windows/ingest/parser.yml) for complex parsers.
