@@ -5,7 +5,7 @@ pipeline:
       name: grok.match
       properties:
         output_field: message
-        pattern: "%{NETWORK_1}|%{NETWORK_2}|%{NETWORK_3}"
+        pattern: "%{NETWORK_1}|%{NETWORK_2}|%{NETWORK_3}|%{SNMP_FRU}|%{COMMIT_OPERATION}|%{PHCD_TRACE_HTTP_RESPONSE}"
         custom_patterns:
           # FW: <interface-name> <filter-action> <?> <source_mac> -> <destination_mac> <protocol> <source_ip> <destination_ip> <source_port> <destination_port> (<nb_packets> packets)
           NETWORK_1: "FW:\\s+%{DATA:interface_name}\\s+%{DATA:filter_action}\\s+%{DATA}\\s+%{MAC:source_mac}\\s+->\\s+%{MAC:destination_mac}\\s+%{DATA:protocol}\\s+%{IP:source_ip}\\s+%{IP:destination_ip}\\s+%{INT:source_port}\\s+%{INT:destination_port}\\s+\\(%{INT:nb_packets} packets\\)"
@@ -16,17 +16,41 @@ pipeline:
           # FW: <interface-name> <filter-action> <protocol> <source_ip> <destination_ip> <source_port> <destination_port> (<nb_packets> packets)
           NETWORK_3: "FW:\\s+%{DATA:interface_name}\\s+%{DATA:filter_action}\\s+%{DATA:protocol}\\s+%{IP:source_ip}\\s+%{IP:destination_ip}\\s+%{INT:source_port}\\s+%{INT:destination_port}\\s+\\(%{INT:nb_packets} packets\\)"
 
+          # SNMP trap generated: <fru_action> (jnxFruContentsIndex <n>, jnxFruL1Index <n>, jnxFruL2Index <n>, jnxFruL3Index <n>, jnxFruName <name>, jnxFruType <n>, jnxFruSlot <n>)
+          SNMP_FRU: "SNMP trap generated: %{DATA:fru_action} \\(jnxFruContentsIndex %{INT:fru_contents_index}, jnxFruL1Index %{INT:fru_l1_index}, jnxFruL2Index %{INT:fru_l2_index}, jnxFruL3Index %{INT:fru_l3_index}, jnxFruName %{DATA:fru_name}, jnxFruType %{INT:fru_type}, jnxFruSlot %{INT:fru_slot}\\)"
+
+          # Commit operation <state>: <action> '<file_path>'
+          COMMIT_OPERATION: "Commit operation %{DATA:commit_state}: %{WORD:commit_action} '%{DATA:commit_file_path}'"
+
+          # PHCD_TRACE: [<module>] header ---- HTTP/<version> <status_code> <HTTP headers, not captured>
+          PHCD_TRACE_HTTP_RESPONSE: "PHCD_TRACE: \\[%{DATA}\\] header ---- HTTP/%{NUMBER} %{INT:http_status_code}%{GREEDYDATA}"
+
   - name: set_ecs_fields
+
+  - name: set_network_fields
+    filter: "{{parsed_event.message.interface_name != None}}"
+
+  - name: set_snmp_fru_removal_fields
+    filter: "{{parsed_event.message.fru_action != None}}"
+
+  - name: set_commit_operation_fields
+    filter: "{{parsed_event.message.commit_action != None}}"
+
+  - name: set_phcd_trace_fields
+    filter: "{{parsed_event.message.http_status_code != None}}"
 
 stages:
   set_ecs_fields:
     actions:
       - set:
-          event.category: ["network"]
-          event.type: ["info"]
-
           observer.vendor: "Juniper"
           observer.product: "switch"
+
+  set_network_fields:
+    actions:
+      - set:
+          event.category: ["network"]
+          event.type: ["info"]
 
       - translate:
         dictionary:
@@ -39,12 +63,45 @@ stages:
       - set:
           observer.ingress.interface.name: "{{parsed_event.message.interface_name}}"
           network.transport: "{{parsed_event.message.protocol.lower()}}"
-          network.packets: "{{parsed_event.message.nb_packets}}"
 
-          source.mac: "{{parsed_event.message.source_mac.replace(':', '-')}}"
+          source.mac: "{{parsed_event.message.source_mac.replace(':', '-').upper()}}"
+          source.packets: "{{parsed_event.message.nb_packets}}"
           source.ip: "{{parsed_event.message.source_ip}}"
           source.port: "{{parsed_event.message.source_port}}"
 
-          destination.mac: "{{parsed_event.message.destination_mac.replace(':', '-')}}"
+          destination.mac: "{{parsed_event.message.destination_mac.replace(':', '-').upper()}}"
           destination.ip: "{{parsed_event.message.destination_ip}}"
           destination.port: "{{parsed_event.message.destination_port}}"
+
+  set_snmp_fru_removal_fields:
+    actions:
+      - set:
+          event.category: ["host"]
+          event.type: ["change"]
+          event.action: "{{parsed_event.message.fru_action.lower().replace(' ', '-')}}"
+
+          juniper.switches.fru.contents_index: "{{parsed_event.message.fru_contents_index}}"
+          juniper.switches.fru.l1_index: "{{parsed_event.message.fru_l1_index}}"
+          juniper.switches.fru.l2_index: "{{parsed_event.message.fru_l2_index}}"
+          juniper.switches.fru.l3_index: "{{parsed_event.message.fru_l3_index}}"
+          juniper.switches.fru.name: "{{parsed_event.message.fru_name}}"
+          juniper.switches.fru.type: "{{parsed_event.message.fru_type}}"
+          juniper.switches.fru.slot: "{{parsed_event.message.fru_slot}}"
+
+  set_commit_operation_fields:
+    actions:
+      - set:
+          event.category: ["configuration"]
+          event.type: ["change"]
+          event.action: "{{parsed_event.message.commit_action}}"
+
+          juniper.switches.commit.state: "{{parsed_event.message.commit_state}}"
+          file.path: "{{parsed_event.message.commit_file_path}}"
+
+  set_phcd_trace_fields:
+    actions:
+      - set:
+          event.category: ["network"]
+          event.type: ["info"]
+
+          http.response.status_code: "{{parsed_event.message.http_status_code}}"

@@ -34,6 +34,9 @@ pipeline:
 
   - name: set_ecs_fields
 
+  - name: set_connector_entities_fields
+    filter: "{{json_event.message.entities is defined and json_event.message.entities is not none and json_event.message.entities | length > 0}}"
+
   - name: parsed_incident_timestamp
     filter: "{{json_event.message.object.properties is defined}}"
     external:
@@ -89,6 +92,101 @@ stages:
           microsoft.sentinel.classification.reason: "{{json_event.message.classification_reason}}"
           microsoft.sentinel.status: "{{json_event.message.status}}"
           microsoft.sentinel.incident.number: "{{json_event.message.incident_number}}"
+
+      - set:
+          rule.id: "{{json_event.message.related_analytic_rule_ids | unique | list or None}}"
+        filter: "{{json_event.message.related_analytic_rule_ids is defined and json_event.message.related_analytic_rule_ids is not none and json_event.message.related_analytic_rule_ids | length > 0}}"
+
+      - set:
+          threat.tactic.name: "{{json_event.message.additional_data.tactics | unique | list or None}}"
+        filter: "{{json_event.message.additional_data.tactics is defined and json_event.message.additional_data.tactics is not none and json_event.message.additional_data.tactics | length > 0}}"
+
+  # Entities forwarded by the connector (Azure SDK as_dict(): flattened snake_case keys, no properties sub-object)
+  set_connector_entities_fields:
+    actions:
+      # CloudApplication entities
+      - set:
+          cloud.service.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'CloudApplication') | selectattr('app_name') | map(attribute='app_name') | unique | list or None}}"
+          microsoft.sentinel.cloud_application.instance.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'CloudApplication') | selectattr('instance_name') | map(attribute='instance_name') | unique | list or None}}"
+
+      # AzureResource entities
+      - set:
+          microsoft.sentinel.resource.id: "{{json_event.message.entities | selectattr('kind', 'equalto', 'AzureResource') | selectattr('resource_id') | map(attribute='resource_id') | unique | list or None}}"
+          microsoft.sentinel.resource.subscription_id: "{{json_event.message.entities | selectattr('kind', 'equalto', 'AzureResource') | selectattr('subscription_id') | map(attribute='subscription_id') | unique | list or None}}"
+
+      # File entities
+      - set:
+          file.directory: "{{json_event.message.entities | selectattr('kind', 'equalto', 'File') | selectattr('directory') | map(attribute='directory') | unique | list or None}}"
+          file.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'File') | selectattr('file_name') | map(attribute='file_name') | unique | list or None}}"
+
+      # FileHash entities
+      - set:
+          file.hash.md5: "{{json_event.message.entities | selectattr('kind', 'equalto', 'FileHash') | selectattr('algorithm', 'equalto', 'MD5') | selectattr('hash_value') | map(attribute='hash_value') | map('lower') | unique | list or None}}"
+          file.hash.sha1: "{{json_event.message.entities | selectattr('kind', 'equalto', 'FileHash') | selectattr('algorithm', 'equalto', 'SHA1') | selectattr('hash_value') | map(attribute='hash_value') | map('lower') | unique | list or None}}"
+          file.hash.sha256: "{{json_event.message.entities | selectattr('kind', 'equalto', 'FileHash') | selectattr('algorithm', 'equalto', 'SHA256') | selectattr('hash_value') | map(attribute='hash_value') | map('lower') | unique | list or None}}"
+
+      # Host entities
+      - set:
+          cloud.instance.id: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('azure_id') | map(attribute='azure_id') | unique | list or None}}"
+          cloud.instance.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('host_name') | map(attribute='host_name') | unique | list or None}}"
+          host.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('host_name') | map(attribute='host_name') | unique | list or None}}"
+          host.domain: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('nt_domain') | map(attribute='nt_domain') | unique | list or None}}"
+          host.os.type: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('os_family') | map(attribute='os_family') | map('lower') | reject('equalto', 'unknown') | unique | list or None}}"
+          host.os.version: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Host') | selectattr('os_version') | map(attribute='os_version') | unique | list or None}}"
+
+      # Account entities
+      - set:
+          user.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Account') | selectattr('account_name') | map(attribute='account_name') | unique | list or None}}"
+          user.full_name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Account') | selectattr('display_name') | map(attribute='display_name') | unique | list or None}}"
+          user.domain: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Account') | selectattr('nt_domain') | map(attribute='nt_domain') | unique | list or None}}"
+          user.id: "{{((json_event.message.entities | selectattr('kind', 'equalto', 'Account') | selectattr('aad_user_id') | map(attribute='aad_user_id') | list) + (json_event.message.entities | selectattr('kind', 'equalto', 'Account') | rejectattr('aad_user_id') | selectattr('sid') | map(attribute='sid') | list)) | unique | list or None}}"
+
+      # Process entities (scalar for one entity, multi-value ECS fields for multiple entities)
+      - set:
+          process.command_line: "{{(json_event.message.entities | selectattr('kind', 'equalto', 'Process') | first).command_line}}"
+          process.pid: "{{(json_event.message.entities | selectattr('kind', 'equalto', 'Process') | first).process_id}}"
+          process.start: "{{(json_event.message.entities | selectattr('kind', 'equalto', 'Process') | first).creation_time_utc}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Process') | list | length == 1}}"
+      - set:
+          process.command_line: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Process') | selectattr('command_line') | map(attribute='command_line') | unique | list or None}}"
+          process.pid: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Process') | selectattr('process_id') | map(attribute='process_id') | unique | list or None}}"
+          process.start: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Process') | selectattr('creation_time_utc') | map(attribute='creation_time_utc') | unique | list or None}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Process') | list | length > 1}}"
+
+      # Ip entities
+      - set:
+          source.address: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('address') | map(attribute='address') | unique | list or None}}"
+          source.ip: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('address') | map(attribute='address') | unique | list or None}}"
+          source.geo.city_name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('location') | map(attribute='location') | selectattr('city') | map(attribute='city') | unique | list or None}}"
+          source.geo.country_iso_code: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('location') | map(attribute='location') | selectattr('country_code') | map(attribute='country_code') | unique | list or None}}"
+          source.geo.country_name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('location') | map(attribute='location') | selectattr('country_name') | map(attribute='country_name') | unique | list or None}}"
+          source.geo.region_name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('location') | map(attribute='location') | selectattr('state') | map(attribute='state') | unique | list or None}}"
+          source.as.number: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Ip') | selectattr('location') | map(attribute='location') | selectattr('asn') | map(attribute='asn') | unique | list or None}}"
+
+      # DnsResolution entities (keep ECS dns.question.name scalar for stable domain derivatives, preserve all names in custom field)
+      - set:
+          dns.question.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'DnsResolution') | selectattr('domain_name') | map(attribute='domain_name') | first}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'DnsResolution') | list | length == 1}}"
+      - set:
+          dns.question.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'DnsResolution') | selectattr('domain_name') | map(attribute='domain_name') | first}}"
+          microsoft.sentinel.dns.question.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'DnsResolution') | selectattr('domain_name') | map(attribute='domain_name') | unique | list or None}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'DnsResolution') | list | length > 1}}"
+
+      # Malware entities
+      - set:
+          threat.software.name: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Malware') | selectattr('malware_name') | map(attribute='malware_name') | unique | list or None}}"
+      - set:
+          threat.software.type: "Malware"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Malware') | list | length > 0}}"
+
+      # Url entities (keep ECS url.* scalar for stable URL derivatives, preserve all originals in custom field)
+      - set:
+          url.original: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Url') | selectattr('url') | map(attribute='url') | first}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Url') | list | length == 1}}"
+      - set:
+          url.original: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Url') | selectattr('url') | map(attribute='url') | first}}"
+          microsoft.sentinel.url.original: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Url') | selectattr('url') | map(attribute='url') | unique | list or None}}"
+        filter: "{{json_event.message.entities | selectattr('kind', 'equalto', 'Url') | list | length > 1}}"
 
   set_incident_fields:
     actions:

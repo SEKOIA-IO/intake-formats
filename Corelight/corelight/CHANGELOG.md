@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 2026-11-03 - 1.1.0
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- Fix JSON test fixtures: align `expected.message` with the input log in `suricata_payload.json`
+
+## [1.1.0] - 2026-11-03
 
 ### Added
 
@@ -90,7 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parse the events wrapped in a one-element JSON array (`[{...}]`); an array holding several events is still rejected as a whole
 - `dns`: keep `dns.answers` when an answer contains double quotes, as TXT records do
 
-## 2026-06-17 - 1.0.0
+## [1.0.0] - 2026-06-17
 
 ### Added
 
