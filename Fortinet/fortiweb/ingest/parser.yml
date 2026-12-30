@@ -28,7 +28,7 @@ stages:
           http.request.method: "{{parsed_event.message.http_method}}"
           http.request.referrer: "{{parsed_event.message.http_refer or parsed_event.message.http_referer}}"
           http.response.bytes: "{{parsed_event.message.http_response_bytes}}"
-          http.response.status_code: "{{parsed_event.message.http_retcode}}"
+          http.response.status_code: "{{parsed_event.message.http_retcode if parsed_event.message.http_retcode != 'unknown'}}"
           http.version: "{{parsed_event.message.http_version}}"
           log.level: "{{parsed_event.message.pri}}"
           network.protocol: "{{parsed_event.message.proto}}"
@@ -40,7 +40,6 @@ stages:
           url.domain: "{{parsed_event.message.http_host}}"
           url.path: "{{parsed_event.message.http_url}}"
           url.username: "{{parsed_event.message.user_name}}"
-          user.name: "{{parsed_event.message.user or parsed_event.message.user_name}}"
           user_agent.original: "{{parsed_event.message.http_agent or parsed_event.message.user_agent}}"
           user.id: "{{parsed_event.message.user_id}}"
 
@@ -54,8 +53,18 @@ stages:
           source.ip: "{{parsed_event.message.original_src}}"
         filter: "{{parsed_event.message.get('original_src') != None and parsed_event.message.get('src') != None and parsed_event.message.original_src != parsed_event.message.src}}"
 
+      # FortiWeb sends placeholders such as `none` or `Unknown` when there is no user
+      - set:
+          user.name: "{{parsed_event.message.user | trim}}"
+        filter: "{{parsed_event.message.user | default('') | trim | lower not in ['', 'none', 'unknown']}}"
+
+      # In traffic logs, `user_name` can be any client input and no field tells whether the user is authenticated
+      - set:
+          user.name: "{{parsed_event.message.user_name | trim}}"
+        filter: "{{parsed_event.message.type != 'traffic' and parsed_event.message.user | default('') | trim | lower in ['', 'none', 'unknown'] and parsed_event.message.user_name | default('') | trim | lower not in ['', 'none', 'unknown']}}"
+
       - set:
           user.name: "{{parsed_event.message.user_name.split('@')[0]}}"
           user.domain: "{{parsed_event.message.user_name.split('@')[1]}}"
           user.email: "{{parsed_event.message.user_name}}"
-        filter: "{{parsed_event.message.user_name != None and '@' in parsed_event.message.user_name}}"
+        filter: "{{parsed_event.message.type != 'traffic' and parsed_event.message.user_name != None and '@' in parsed_event.message.user_name}}"
