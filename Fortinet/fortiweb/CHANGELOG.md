@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `observer.type`: set to `load-balancer` when raw field `subtype` starts with `slb_` or `device_id` starts with `FADV`, `waf` otherwise
   - `observer.vendor`: set to `Fortinet`
   - `rule.category`: map from raw field `signature_subclass`
-  - `rule.id`: map from raw field `signature_id` or `sigid`
+  - `rule.id`: map from raw field `sigid` or `signature_id`
   - `source.bytes`: map from raw field `ibytes`
   - `source.nat.port`: map from raw field `trans_src_port`
   - `tls.client.subject`: map from raw field `x509_cert_subject`
@@ -73,14 +73,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Do not read the HTML attributes of raw field `msg`, nor the content of a request, as the main fields of the log (type, action, policy, severity, device...)
 - Fix existing ECS fields:
   - `destination.ip`: ignore values that are not an IP or that come from the content of a payload or message
-  - `destination.port`: ignore values that are not a number or that come from the content of a payload or message
+  - `destination.port`: ignore values that are not a valid port or that come from the content of a payload or message
   - `event.action`: ignore raw field `action` when it is a placeholder
   - `event.message`: keep the whole raw field `msg` when it contains double quotes, previously cut at the first one
   - `event.reason`: ignore raw field `trigger_policy` when it is a placeholder
   - `http.request.referrer`: ignore raw fields `http_refer` and `http_referer` when they are a placeholder
   - `source.ip`: ignore values that are not an IP or that come from the content of a payload or message
   - `source.nat.ip`: ignore values that are not an IP or that come from the content of a payload or message
-  - `source.port`: ignore values that are not a number or that come from the content of a payload or message
+  - `source.port`: ignore values that are not a valid port or that come from the content of a payload or message
   - `url.username`: ignore raw field `user_name` when it is a placeholder
   - `user_agent.original`: ignore raw fields `http_agent` and `user_agent` when they are a placeholder
 - Fix existing custom fields:

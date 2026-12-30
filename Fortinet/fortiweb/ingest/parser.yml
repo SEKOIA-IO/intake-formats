@@ -11,7 +11,9 @@ pipeline:
 
   # `msg` can hold unescaped quotes (HTML of a replacement page): it is extracted apart, otherwise it is cut at the first
   # quote and the HTML attributes are read as keys. It ends at the first quote followed either by a key that FortiWeb
-  # writes right after `msg`, or only by well-formed key=value pairs until the end of the log.
+  # writes right after `msg`, or only by well-formed key=value pairs until the end of the log. An escaped quote never ends
+  # it. A ` msg="` inside a quoted value (e.g. a URL) is not the message: the first one outside of quotes is used, or the
+  # last one when a request holds an odd number of quotes.
   - name: parsed_msg
     filter: '{{not original.message.strip().startswith(''{'') and '' msg="'' in original.message}}'
     external:
@@ -20,7 +22,7 @@ pipeline:
         input_field: "{{original.message}}"
         output_field: message
         raise_errors: false
-        pattern: '^(?P<head>.*?) msg="(?P<text>.*?)"(?P<tail>\s+(?:signature_subclass|signature_id|original_srccountry|srccountry|log_id|crscore)=.*|(?:\s+\w+=(?:"(?:[^"\\]|\\.)*"|[^\s"]*))*\s*)$'
+        pattern: '^(?P<head>(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")*?|.*) msg="(?P<text>(?:[^\\]|\\.)*?)"(?P<tail>\s+(?:signature_subclass|signature_id|original_srccountry|srccountry|log_id|crscore)=.*|(?:\s+\w+=(?:"(?:[^"\\]|\\.)*"|[^\s"]*))*\s*)$'
 
   # The first value of a key is kept: the header comes first, then what follows `msg`, and the request fields come last, so
   # that a request holding quotes cannot replace a value written by FortiWeb
@@ -55,9 +57,10 @@ pipeline:
       properties:
         input_field: >-
           {%- set ip_keys = ['src', 'src_ip', 'srcip', 'original_src', 'dst', 'dstip', 'trans_src', 'trans_dst'] -%}
-          {%- set number_keys = ['src_port', 'srcport', 'dst_port', 'dstport', 'trans_src_port', 'trans_dst_port', 'ibytes', 'obytes'] -%}
+          {%- set port_keys = ['src_port', 'srcport', 'dst_port', 'dstport', 'trans_src_port', 'trans_dst_port'] -%}
+          {%- set number_keys = port_keys + ['ibytes', 'obytes'] -%}
           {%- set time_keys = ['eventtime', 'date_time', 'date', 'time', 'timezone', 'timezone_dayst'] -%}
-          {%- set header_keys = ['type', 'subtype', 'main_type', 'action', 'policy', 'service', 'proto', 'pri', 'status', 'reason', 'device_id', 'devid', 'devname', 'severity', 'severity_level', 'trigger_policy'] -%}
+          {%- set header_keys = ['type', 'subtype', 'main_type', 'action', 'policy', 'service', 'proto', 'pri', 'status', 'reason', 'device_id', 'devid', 'devname', 'severity', 'severity_level', 'sigid', 'trigger_policy'] -%}
           {%- set event = parsed_event.message if parsed_event is defined and parsed_event.message is mapping else {} -%}
           {%- set header = event if original.message.strip().startswith('{') else parsed_header.message or {} -%}
           {%- set parts = parsed_msg.message if parsed_msg is defined and parsed_msg.message is mapping else {} -%}
@@ -66,7 +69,7 @@ pipeline:
           {%- for key, raw in event.items() -%}
           {%- set value = header.get(key) if key in ip_keys + number_keys + time_keys + header_keys else ((parts.text or '') | trim if key == 'msg' and parts.head else raw) -%}
           {%- set text = '' if value is none or value is mapping or value is iterable and value is not string else value | string -%}
-          {%- set valid = text | is_ipaddress if key in ip_keys else (text.isdecimal() if key in number_keys else true) -%}
+          {%- set valid = text | is_ipaddress if key in ip_keys else (text.isdecimal() and (key not in port_keys or text | int <= 65535) if key in number_keys else true) -%}
           {%- if valid and text.strip().lower() not in placeholders -%}
           {{ key | tojson }}:{{ text | tojson }},
           {%- endif -%}
@@ -149,7 +152,7 @@ stages:
           observer.type: "{{'load-balancer' if (record.message.subtype or '').startswith('slb_') or (record.message.device_id or '').startswith('FADV') else 'waf'}}"
           observer.vendor: "Fortinet"
           rule.category: "{{record.message.signature_subclass}}"
-          rule.id: "{{record.message.signature_id or record.message.sigid}}"
+          rule.id: "{{record.message.sigid or record.message.signature_id}}"
           rule.ruleset: "{{record.message.policy}}"
           source.bytes: "{{record.message.ibytes}}"
           source.geo.name: "{{record.message.srccountry}}"
