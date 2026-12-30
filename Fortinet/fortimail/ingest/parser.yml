@@ -67,9 +67,12 @@ pipeline:
         raise_errors: false
         input_field: parsed_event.message.msg
         output_field: msg
-        pattern: "to=%{DATA:email_to}, (delay=%{DATA:tmp_delay}, )?(xdelay=%{DATA:tmp_xdelay}, )?(mailer=%{DATA:tmp_mailer}, )?(pri=%{NUMBER:tmp_priority_level_msg}, )?(relay=%{RELAY_INFO:relay}, )?(dsn=%{DATA:tmp_dsn_version}, )?stat=%{GREEDYDATA:event_reason}"
+        pattern: 'to=%{DATA:email_to}, (delay=%{DELAY:tmp_delay}(\(xdelay=%{DELAY}\))?, )?(xdelay=%{DELAY:tmp_xdelay}, )?(mailer=%{VALUE:tmp_mailer}, )?(pri=%{NUMBER:tmp_priority_level_msg}, )?(relay=%{RELAY_INFO:relay}, )?((%{DATA}, )??dsn=%{VALUE:tmp_dsn_version}, )?(%{DATA}, )??stat=%{GREEDYDATA:event_reason}'
         custom_patterns:
-          RELAY_INFO: '(%{HOSTNAME:destination_domain}? \[%{IP:_destination_ip}\])|(\[%{IP:_destination_ip}\] \[%{IP:_destination_ip2}\])'
+          DELAY: "[^,(]*"
+          VALUE: "[^,]*"
+          RELAY_HOST: "[0-9A-Za-z_]([0-9A-Za-z_.-]*[0-9A-Za-z_])?"
+          RELAY_INFO: '((%{RELAY_HOST:destination_domain}\.?)? \[%{IP:_destination_ip}\])|(\[%{IP:_destination_ip}\] \[%{IP:_destination_ip2}\])'
     filter: "{{parsed_event.message.get('type') == 'event' and parsed_event.message.get('msg') and 'stat=' in parsed_event.message.get('msg')}}"
 
   - name: parse_webfilter_full_url
@@ -133,7 +136,6 @@ stages:
   set_ecs_fields:
     actions:
       - set:
-          action.outcome: "{{parsed_event.message.disposition}}"
           destination.ip: "{{parsed_event.message.dst_ip or parse_stat_message.msg._destination_ip}}"
           action.outcome_reason: "{{parsed_event.message.msg}}"
           event.category: "{{parsed_event.message.subtype}}"
@@ -147,6 +149,11 @@ stages:
           source.ip: "{{parsed_event.message.client_ip}}"
           url.full: "{{parse_full_url.msg.url_full}}"
           url.original: "{{parse_full_url.msg.url_original}}"
+
+      - set:
+          action.outcome: "{% set disposition = parsed_event.message.disposition | lower %}{% if 'reject' in disposition or 'discard' in disposition or 'quarantine' in disposition %}failure{% elif 'accept' in disposition %}success{% else %}unknown{% endif %}"
+          fortinet.fortimail.disposition: "{{parsed_event.message.disposition}}"
+        filter: "{{parsed_event.message.get('disposition', '') | length > 0}}"
 
       - set:
           action.properties.bits_sent_ratio: "{{parse_event_with_no_stat.msg.bits}}"
@@ -270,17 +277,11 @@ stages:
 
       - set:
           email.to.address: "{{parse_stat_message.msg.email_to.replace('<', '').replace('>', '')}}"
-          user.email: "{{parse_stat_message.msg.email_to.replace('<', '').replace('>', '')}}"
-          user.name: "{{parse_stat_message.msg.mailer}}"
           destination.domain: "{{parse_stat_message.msg.destination_domain}}"
           destination.address: "{{parse_stat_message.msg.destination_domain}}"
           destination.ip: "{{parse_stat_message.msg._destination_ip}}"
           event.reason: "{{parse_stat_message.msg.event_reason}}"
         filter: "{{parsed_event.message.get('type') == 'event' and parsed_event.message.get('msg') and 'stat=' in parsed_event.message.get('msg')}}"
-
-      - set:
-          user.name: "{{parse_stat_message.msg.mailer}}"
-        filter: "{{parsed_event.message.get('type') == 'event' and parsed_event.message.get('msg') and 'stat=' in parsed_event.message.get('msg') and parse_stat_message.msg.mailer != 'mail'}}"
 
       - set:
           event.action: "{{parsed_event.message.action}}"

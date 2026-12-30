@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `file.hash.sha1`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `related.hash`: leave out hashes made only of zeros, sent when the hash is unknown
+
 ## 2023-10-02 - 1.1.0
 
 ### Changed

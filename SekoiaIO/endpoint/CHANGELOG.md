@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-29
+
+### Fixed
+
+- Fix existing custom fields:
+  - `process.hash.imphash`: leave out hashes made only of zeros, sent when the hash is unknown
+
 ## [1.0.3] - 2026-11-16
 
 ### Added
