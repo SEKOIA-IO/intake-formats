@@ -1,70 +1,229 @@
 name: FortiWeb
 pipeline:
   - name: parsed_event
+    filter: "{{original.message.strip().startswith('{')}}"
+    external:
+      name: json.parse-json
+      properties:
+        input_field: "{{original.message}}"
+        output_field: message
+        raise_errors: false
+
+  # `msg` can hold unescaped quotes (HTML of a replacement page): it is extracted apart, otherwise it is cut at the first
+  # quote and the HTML attributes are read as keys. It ends at a quote followed by a FortiWeb key or by the end of the
+  # log. An HTML attribute is not taken for a key, as its name has no underscore.
+  - name: parsed_msg
+    filter: '{{not original.message.strip().startswith(''{'') and '' msg="'' in original.message}}'
+    external:
+      name: grok.match
+      properties:
+        input_field: "{{original.message}}"
+        output_field: message
+        raise_errors: false
+        pattern: '^(?P<head>.*?) msg="(?P<text>.*?)"(?P<tail>\s*|\s+(?:[a-z0-9]+_[a-z0-9_]+|srccountry|dstcountry|crscore|craction|crlevel)=.*)$'
+
+  - name: parsed_event
+    filter: "{{not original.message.strip().startswith('{')}}"
     external:
       name: kv.parse-kv
+      properties:
+        input_field: >-
+          {%- set parts = parsed_msg.message if parsed_msg is defined and parsed_msg.message is mapping else {} -%}
+          {{ parts.head ~ ' msg=text ' ~ (parts.tail or '') if parts.head else original.message }}
+        output_field: message
 
+  # The free-text values can hold unescaped quotes (e.g. `<script src="https://...">` in msg), which the kv parsing
+  # reads as extra keys. Only the part before the first free-text key is safe to read the network and time values from:
+  # otherwise a request could forge an IP or the timestamp, or make the event fail with an invalid date.
+  - name: parsed_header
+    filter: "{{not original.message.strip().startswith('{')}}"
+    external:
+      name: kv.parse-kv
+      properties:
+        input_field: "{{original.message.split(' msg=')[0].split(' http_method=')[0].split(' http_host=')[0].split(' http_url=')[0]}}"
+        output_field: message
+
+  # One flat record for both syntaxes, without the placeholders FortiWeb sends when there is no value (none, N/A,
+  # unknown..., sometimes with their quotes) nor the nested values. Invalid IPs, ports and byte counts are dropped too, so that the mappings can
+  # fall back to the next key.
+  - name: record
+    external:
+      name: json.parse-json
+      properties:
+        input_field: >-
+          {%- set ip_keys = ['src', 'src_ip', 'srcip', 'original_src', 'dst', 'dstip', 'trans_src', 'trans_dst'] -%}
+          {%- set number_keys = ['src_port', 'srcport', 'dst_port', 'dstport', 'trans_src_port', 'trans_dst_port', 'ibytes', 'obytes'] -%}
+          {%- set time_keys = ['eventtime', 'date_time', 'date', 'time', 'timezone', 'timezone_dayst'] -%}
+          {%- set event = parsed_event.message if parsed_event is defined and parsed_event.message is mapping else {} -%}
+          {%- set header = event if original.message.strip().startswith('{') else parsed_header.message or {} -%}
+          {%- set parts = parsed_msg.message if parsed_msg is defined and parsed_msg.message is mapping else {} -%}
+          {%- set placeholders = ['', 'none', 'n/a', 'unknown', '""', '"none"', '"n/a"', '"unknown"'] -%}
+          {%- set pairs -%}
+          {%- for key, raw in event.items() -%}
+          {%- set value = header.get(key) if key in ip_keys + number_keys + time_keys else ((parts.text or '') | trim if key == 'msg' and parts.head else raw) -%}
+          {%- set text = '' if value is none or value is mapping or value is iterable and value is not string else value | string -%}
+          {%- set valid = text | is_ipaddress if key in ip_keys else (text.isdecimal() if key in number_keys else true) -%}
+          {%- if valid and text.strip().lower() not in placeholders -%}
+          {{ key | tojson }}:{{ text | tojson }},
+          {%- endif -%}
+          {%- endfor -%}
+          {%- endset -%}
+          {%- set out -%}
+          { {{- pairs[:-1] -}} }
+          {%- endset -%}
+          {{ out }}
+        output_field: message
+
+  # An unparsable date makes the whole event fail, so only the first well-formed candidate is kept: eventtime (epoch in
+  # s, ms, us or ns), date_time, then date + time. The latter needs an offset: `timezone` ignores daylight saving, so it
+  # is trusted only when `timezone_dayst` agrees. That one has a reversed sign: `(GMT+1:00)...` and `GMTc-1`.
+  - name: event_time
+    external:
+      name: grok.match
+      properties:
+        input_field: >-
+          {%- set r = record.message or {} -%}
+          {%- set timezone = r.timezone or '' -%}
+          {%- set dayst = r.timezone_dayst or '' -%}
+          {%- set offset = (timezone[4:].split(')')[0] or '+0:00') if timezone.startswith('(GMT') and ')' in timezone else '' -%}
+          {%- set reversed = ('-' if offset.startswith('+') else '+') ~ offset[1:].replace(':00', '') -%}
+          {%- set certain = offset and dayst.startswith('GMT') and dayst[3:4].isalpha() and dayst[4:].replace('+0', '-0') == reversed -%}
+          {{ r.eventtime }} {{ r.date_time }} {{ r.date ~ 'T' ~ r.time ~ offset[0] ~ offset[1:].rjust(5, '0') if certain and r.date and r.time else 'None' }}
+        output_field: message
+        raise_errors: false
+        pattern: '^(?:.*? )??(?P<value>\d{10}(?:\d{3}){0,3}|\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d))(?: .*)?$'
+
+  - name: parsed_date
+    filter: "{{event_time.message is mapping and event_time.message.value is defined}}"
+    external:
+      name: date.parse
+      properties:
+        input_field: "{{event_time.message.value}}"
+        output_field: datetime
+        timezone: UTC
+
+  # Nothing was extracted from an empty record: keep the constant fields out so that the parsing warning is raised
   - name: set_fields
+    filter: "{{record.message is mapping and record.message | length > 0}}"
 
 stages:
   set_fields:
     actions:
       - set:
-          action.outcome: "{{parsed_event.message.status}}"
-          action.outcome_reason: "{{parsed_event.message.reason}}"
-          action.properties.device_id: "{{parsed_event.message.device_id}}"
-          action.properties.log_id: "{{parsed_event.message.log_id}}"
-          action.properties.cat: "{{parsed_event.message.cat}}"
-          destination.ip: "{{parsed_event.message.dst or parsed_event.message.dstip}}"
-          destination.port: "{{parsed_event.message.dst_port or parsed_event.message.dstport}}"
-          event.action: "{{parsed_event.message.action}}"
-          event.category: "{{parsed_event.message.subtype}}"
-          event.kind: "{{parsed_event.message.type}}"
-          event.message: "{{parsed_event.message.msg}}"
-          event.reason: "{{parsed_event.message.trigger_policy}}"
-          action.properties.severity: "{{parsed_event.message.severity}}"
-          action.properties.service: "{{parsed_event.message.service}}"
-          http.request.bytes: "{{parsed_event.message.http_request_bytes}}"
-          http.request.method: "{{parsed_event.message.http_method}}"
-          http.request.referrer: "{{parsed_event.message.http_refer or parsed_event.message.http_referer}}"
-          http.response.bytes: "{{parsed_event.message.http_response_bytes}}"
-          http.response.status_code: "{{parsed_event.message.http_retcode if parsed_event.message.http_retcode != 'unknown'}}"
-          http.version: "{{parsed_event.message.http_version}}"
-          log.level: "{{parsed_event.message.pri}}"
-          network.protocol: "{{parsed_event.message.proto}}"
-          rule.ruleset: "{{parsed_event.message.policy}}"
-          source.geo.name: "{{parsed_event.message.srccountry}}"
-          source.ip: "{{parsed_event.message.src or parsed_event.message.src_ip or parsed_event.message.srcip}}"
-          source.port: "{{parsed_event.message.src_port or parsed_event.message.srcport}}"
-          tls.cipher: "{{parsed_event.message.cipher_suite}}"
-          url.domain: "{{parsed_event.message.http_host}}"
-          url.path: "{{parsed_event.message.http_url}}"
-          url.username: "{{parsed_event.message.user_name}}"
-          user_agent.original: "{{parsed_event.message.http_agent or parsed_event.message.user_agent}}"
-          user.id: "{{parsed_event.message.user_id}}"
+          "@timestamp": "{{parsed_date.datetime}}"
+          action.outcome: "{{record.message.status}}"
+          action.outcome_reason: "{{record.message.reason}}"
+          action.properties.device_id: "{{record.message.device_id}}"
+          action.properties.log_id: "{{record.message.log_id}}"
+          action.properties.cat: "{{record.message.cat}}"
+          destination.bytes: "{{record.message.obytes}}"
+          destination.ip: "{{record.message.dst or record.message.dstip}}"
+          destination.nat.ip: "{{record.message.trans_dst}}"
+          destination.nat.port: "{{record.message.trans_dst_port}}"
+          destination.port: "{{record.message.dst_port or record.message.dstport}}"
+          event.action: "{{record.message.action}}"
+          event.category: "{{record.message.subtype}}"
+          event.code: "{{record.message.log_id or record.message.logid}}"
+          event.kind: "{{record.message.type}}"
+          event.message: "{{record.message.msg}}"
+          event.reason: "{{record.message.trigger_policy}}"
+          event.risk_score: "{{record.message.threat_weight}}"
+          action.properties.severity: "{{record.message.severity or record.message.severity_level}}"
+          action.properties.service: "{{record.message.service}}"
+          http.request.bytes: "{{record.message.http_request_bytes}}"
+          http.request.method: "{{record.message.http_method}}"
+          http.request.referrer: "{{record.message.http_refer or record.message.http_referer}}"
+          http.response.bytes: "{{record.message.http_response_bytes}}"
+          http.response.status_code: "{{record.message.http_retcode}}"
+          http.version: "{{record.message.http_version}}"
+          log.level: "{{record.message.pri}}"
+          network.protocol: "{{record.message.proto}}"
+          network.transport: "{{ {'1': 'icmp', '6': 'tcp', '17': 'udp', 'icmp': 'icmp', 'tcp': 'tcp', 'udp': 'udp'}.get((record.message.proto or '') | lower) }}"
+          observer.name: "{{record.message.devname}}"
+          observer.product: "{{'FortiADC' if (record.message.subtype or '').startswith('slb_') or (record.message.device_id or '').startswith('FADV') else 'FortiWeb'}}"
+          observer.serial_number: "{{record.message.device_id or record.message.devid}}"
+          observer.type: "waf"
+          observer.vendor: "Fortinet"
+          rule.category: "{{record.message.signature_subclass}}"
+          rule.id: "{{record.message.signature_id or record.message.sigid}}"
+          rule.ruleset: "{{record.message.policy}}"
+          source.bytes: "{{record.message.ibytes}}"
+          source.geo.name: "{{record.message.srccountry}}"
+          source.ip: "{{record.message.original_src or record.message.src or record.message.src_ip or record.message.srcip}}"
+          source.port: "{{record.message.src_port or record.message.srcport}}"
+          tls.cipher: "{{record.message.cipher_suite}}"
+          tls.client.subject: "{{record.message.x509_cert_subject}}"
+          url.domain: "{{record.message.http_host}}"
+          url.path: "{{record.message.http_url}}"
+          url.query: "{{record.message.http_qry or (record.message.http_url or '').split('?')[1:] | join('?')}}"
+          url.username: "{{record.message.user_name}}"
+          user_agent.original: "{{record.message.http_agent or record.message.user_agent}}"
+          user.group.name: "{{record.message.usrgrp}}"
+          user.id: "{{record.message.user_id}}"
+          vulnerability.id: "{{record.message.signature_cve_id if (record.message.signature_cve_id or '').startswith('CVE-')}}"
 
-          fortiweb.attack.id: "{{parsed_event.message.attackid}}"
-          fortiweb.attack.name: "{{parsed_event.message.attack}}"
-          fortiweb.policy.id: "{{parsed_event.message.policyid}}"
-          fortiweb.policy.type: "{{parsed_event.message.policytype}}"
+          fortiweb.attack.id: "{{record.message.attackid}}"
+          fortiweb.attack.main_type: "{{record.message.main_type}}"
+          fortiweb.attack.match_location: "{{record.message.match_location}}"
+          fortiweb.attack.matched_field: "{{record.message.matched_field}}"
+          fortiweb.attack.name: "{{record.message.attack}}"
+          fortiweb.attack.owasp_api_top10: "{{record.message.owasp_api_top10}}"
+          fortiweb.attack.owasp_top10: "{{record.message.owasp_top10}}"
+          fortiweb.attack.sub_type: "{{record.message.sub_type or (record.message.subtype if record.message.main_type)}}"
+          fortiweb.attack.threat_level: "{{record.message.threat_level}}"
+          fortiweb.client.history_threat_weight: "{{record.message.history_threat_weight}}"
+          fortiweb.client.ja4: "{{record.message.ja4}}"
+          fortiweb.client.level: "{{record.message.client_level}}"
+          fortiweb.policy.id: "{{record.message.policyid}}"
+          fortiweb.policy.type: "{{record.message.policytype}}"
+          fortiweb.real_server.name: "{{record.message.real_server}}"
+          fortiweb.server_pool.name: "{{record.message.server_pool_name}}"
+          fortiweb.session.id: "{{record.message.http_session_id}}"
+
+      # The other url fields (registered domain...) are derived from `url.original` when it is set, and a path alone has no
+      # host: the full URL is rebuilt next to it. Without enough data to do so, `url.original` is left out.
+      - set:
+          url.full: "{{record.message.service.split('/')[0] | lower}}://{{record.message.http_host}}{{record.message.http_url}}{{'?' ~ record.message.http_qry if record.message.http_qry else ''}}"
+          url.original: "{{record.message.http_url}}"
+        filter: "{{(record.message.service or '').split('/')[0] | lower in ['http', 'https'] and record.message.http_host is defined and (record.message.http_url or '').startswith('/')}}"
 
       - set:
-          source.nat.ip: "{{parsed_event.message.src}}"
-          source.ip: "{{parsed_event.message.original_src}}"
-        filter: "{{parsed_event.message.get('original_src') != None and parsed_event.message.get('src') != None and parsed_event.message.original_src != parsed_event.message.src}}"
+          url.original: "{{record.message.http_url}}"
+        filter: "{{record.message.http_host is not defined}}"
 
-      # FortiWeb sends placeholders such as `none` or `Unknown` when there is no user
+      # Without a matched field, `matched_pattern` is the meaningless literal `name`
       - set:
-          user.name: "{{parsed_event.message.user | trim}}"
-        filter: "{{parsed_event.message.user | default('') | trim | lower not in ['', 'none', 'unknown']}}"
+          fortiweb.attack.matched_pattern: "{{record.message.matched_pattern}}"
+        filter: "{{record.message.matched_field is defined}}"
+
+      # `original_src` is the client behind a proxy, `src` is then the address FortiWeb saw
+      - set:
+          source.nat.ip: "{{record.message.src}}"
+        filter: "{{record.message.original_src is defined and record.message.src is defined and record.message.original_src != record.message.src}}"
+
+      - set:
+          source.nat.ip: "{{record.message.trans_src}}"
+          source.nat.port: "{{record.message.trans_src_port}}"
+        filter: "{{record.message.trans_src is defined and (record.message.original_src is not defined or record.message.src is not defined or record.message.original_src == record.message.src)}}"
+
+      # `https/tls1.3`
+      - set:
+          tls.version: "{{record.message.service.split('/tls')[1]}}"
+          tls.version_protocol: "tls"
+        filter: "{{(record.message.service or '').split('/tls')[1:] | join('/') | replace('.', '', 1) | int(-1) >= 0}}"
+
+      # FortiWeb sends placeholders such as `none` or `Unknown` when there is no user: they are not in the record
+      - set:
+          user.name: "{{record.message.user | trim}}"
+        filter: "{{record.message.user is defined}}"
 
       # In traffic logs, `user_name` can be any client input and no field tells whether the user is authenticated
       - set:
-          user.name: "{{parsed_event.message.user_name | trim}}"
-        filter: "{{parsed_event.message.type != 'traffic' and parsed_event.message.user | default('') | trim | lower in ['', 'none', 'unknown'] and parsed_event.message.user_name | default('') | trim | lower not in ['', 'none', 'unknown']}}"
+          user.name: "{{record.message.user_name | trim}}"
+        filter: "{{record.message.type != 'traffic' and record.message.user is not defined and record.message.user_name is defined}}"
 
       - set:
-          user.name: "{{parsed_event.message.user_name.split('@')[0]}}"
-          user.domain: "{{parsed_event.message.user_name.split('@')[1]}}"
-          user.email: "{{parsed_event.message.user_name}}"
-        filter: "{{parsed_event.message.type != 'traffic' and parsed_event.message.user_name != None and '@' in parsed_event.message.user_name}}"
+          user.name: "{{record.message.user_name.split('@')[0]}}"
+          user.domain: "{{record.message.user_name.split('@')[1]}}"
+          user.email: "{{record.message.user_name}}"
+        filter: "{{record.message.type != 'traffic' and record.message.user_name is defined and '@' in record.message.user_name}}"

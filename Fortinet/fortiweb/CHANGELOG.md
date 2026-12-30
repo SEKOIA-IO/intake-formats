@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- Add tests from real events: attack logs in JSON (Protected Hostnames, HTTP Protocol Constraints, Signature Detection, Known Bots Detection), system and admin events in JSON, admin event in key=value with HTML in the message
+- Parse new ECS fields:
+  - `@timestamp`: map from raw field `eventtime`, or `date_time`, or `date` and `time` when `timezone` and `timezone_dayst` give the same offset
+  - `destination.bytes`: map from raw field `obytes`
+  - `destination.nat.ip`: map from raw field `trans_dst`
+  - `destination.nat.port`: map from raw field `trans_dst_port`
+  - `event.code`: map from raw field `log_id` or `logid`
+  - `event.risk_score`: map from raw field `threat_weight`
+  - `network.transport`: map from raw field `proto`, with the numbers `1`, `6` and `17` translated to `icmp`, `tcp` and `udp`
+  - `observer.name`: map from raw field `devname`
+  - `observer.product`: set to `FortiADC` when raw field `subtype` starts with `slb_` or `device_id` starts with `FADV`, `FortiWeb` otherwise
+  - `observer.serial_number`: map from raw field `device_id` or `devid`
+  - `observer.type`: set to `waf`
+  - `observer.vendor`: set to `Fortinet`
+  - `rule.category`: map from raw field `signature_subclass`
+  - `rule.id`: map from raw field `signature_id` or `sigid`
+  - `source.bytes`: map from raw field `ibytes`
+  - `source.nat.port`: map from raw field `trans_src_port`
+  - `tls.client.subject`: map from raw field `x509_cert_subject`
+  - `tls.version`: map from raw field `service` when it contains a TLS version (e.g. `https/tls1.3`)
+  - `tls.version_protocol`: set to `tls` when raw field `service` contains a TLS version
+  - `url.full`: build from raw fields `service`, `http_host`, `http_url` and `http_qry`
+  - `url.original`: map from raw field `http_url`
+  - `url.port`: derive from `url.full`
+  - `url.query`: map from raw field `http_qry`, or from the query string of `http_url`
+  - `url.scheme`: derive from `url.full`
+  - `user.group.name`: map from raw field `usrgrp`
+  - `vulnerability.id`: map from raw field `signature_cve_id` when it is a CVE
+- Parse new custom fields:
+  - `fortiweb.attack.main_type`: map from raw field `main_type`
+  - `fortiweb.attack.match_location`: map from raw field `match_location`
+  - `fortiweb.attack.matched_field`: map from raw field `matched_field`
+  - `fortiweb.attack.matched_pattern`: map from raw field `matched_pattern` when `matched_field` has a value
+  - `fortiweb.attack.owasp_api_top10`: map from raw field `owasp_api_top10`
+  - `fortiweb.attack.owasp_top10`: map from raw field `owasp_top10`
+  - `fortiweb.attack.sub_type`: map from raw field `sub_type`, or `subtype` when `main_type` has a value
+  - `fortiweb.attack.threat_level`: map from raw field `threat_level`
+  - `fortiweb.client.history_threat_weight`: map from raw field `history_threat_weight`
+  - `fortiweb.client.ja4`: map from raw field `ja4`
+  - `fortiweb.client.level`: map from raw field `client_level`
+  - `fortiweb.real_server.name`: map from raw field `real_server`
+  - `fortiweb.server_pool.name`: map from raw field `server_pool_name`
+  - `fortiweb.session.id`: map from raw field `http_session_id`
+
+### Changed
+
+- Parse logs in JSON, in addition to key=value: existing ECS and custom fields are mapped from the same raw fields in both syntaxes
+- Extend parsing of existing ECS fields:
+  - `source.ip`: map from raw field `original_src` even when `src` is missing
+  - `source.nat.ip`: map from raw field `trans_src`, unless `original_src` and `src` are both present and different
+- Extend parsing of existing custom fields:
+  - `action.properties.severity`: map from raw field `severity_level` when `severity` is missing
+- Add smart descriptions for attack, admin and system events, and for traffic logs without a status code
+- Describe the existing custom fields in `_meta/fields.yml`
+- Replace the logo
+
+### Fixed
+
+- Ignore placeholders `none`, `N/A` and `unknown`, whatever the case, and empty values in all fields
+- Do not read the HTML attributes of raw field `msg` as fields of the log
+- Fix existing ECS fields:
+  - `destination.ip`: ignore values that are not an IP or that come from the content of a payload or message
+  - `destination.port`: ignore values that are not a number or that come from the content of a payload or message
+  - `event.action`: ignore raw field `action` when it is a placeholder
+  - `event.message`: keep the whole raw field `msg` when it contains double quotes, previously cut at the first one
+  - `event.reason`: ignore raw field `trigger_policy` when it is a placeholder
+  - `http.request.referrer`: ignore raw fields `http_refer` and `http_referer` when they are a placeholder
+  - `source.ip`: ignore values that are not an IP or that come from the content of a payload or message
+  - `source.nat.ip`: ignore values that are not an IP or that come from the content of a payload or message
+  - `source.port`: ignore values that are not a number or that come from the content of a payload or message
+  - `url.username`: ignore raw field `user_name` when it is a placeholder
+  - `user_agent.original`: ignore raw fields `http_agent` and `user_agent` when they are a placeholder
+- Fix existing custom fields:
+  - `action.outcome_reason`: ignore raw field `reason` when it is a placeholder
+
 ## [1.0.1] - 2026-12-29
 
 ### Added
