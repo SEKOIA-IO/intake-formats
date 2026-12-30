@@ -110,8 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `host.name`: exclude the header date, and stop setting it from the email domain of the user in messages 302013 to 302016, 305011 and 305012
   - `observer.egress.interface.name`: swap with the ingress interface for outbound connections in messages 302013 and 302015
   - `observer.ingress.interface.name`: swap with the egress interface for outbound connections in messages 302013 and 302015
-  - `source.ip`: swap with the destination for outbound connections in messages 302013, 302015 and 302020
-  - `source.nat.ip`: swap with the destination for outbound connections in messages 302013 and 302015
+  - `source.ip`: swap with the destination for outbound connections in messages 302013, 302015 and 302020, and map from the client address instead of the assigned address for message 722051 with the header in the app name
+  - `source.nat.ip`: swap with the destination for outbound connections in messages 302013 and 302015, and stop setting it from the client address of message 722051 with the header in the app name
   - `source.nat.port`: swap with the destination for outbound connections in messages 302013 and 302015
   - `source.port`: swap with the destination for outbound connections in messages 302013, 302015 and 302020
   - `user.name`: exclude the email domain in messages 302013 to 302016, and ignore `Unknown` in messages 750003 and 750006
