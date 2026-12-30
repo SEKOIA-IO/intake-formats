@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `observer.name`: map from raw field `devname`
   - `observer.product`: set to `FortiADC` when raw field `subtype` starts with `slb_` or `device_id` starts with `FADV`, `FortiWeb` otherwise
   - `observer.serial_number`: map from raw field `device_id` or `devid`
-  - `observer.type`: set to `waf`
+  - `observer.type`: set to `load-balancer` when raw field `subtype` starts with `slb_` or `device_id` starts with `FADV`, `waf` otherwise
   - `observer.vendor`: set to `Fortinet`
   - `rule.category`: map from raw field `signature_subclass`
   - `rule.id`: map from raw field `signature_id` or `sigid`
@@ -70,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Ignore placeholders `none`, `N/A` and `unknown`, whatever the case, and empty values in all fields
-- Do not read the HTML attributes of raw field `msg` as fields of the log
+- Do not read the HTML attributes of raw field `msg`, nor the content of a request, as the main fields of the log (type, action, policy, severity, device...)
 - Fix existing ECS fields:
   - `destination.ip`: ignore values that are not an IP or that come from the content of a payload or message
   - `destination.port`: ignore values that are not a number or that come from the content of a payload or message

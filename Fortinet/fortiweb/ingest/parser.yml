@@ -10,8 +10,8 @@ pipeline:
         raise_errors: false
 
   # `msg` can hold unescaped quotes (HTML of a replacement page): it is extracted apart, otherwise it is cut at the first
-  # quote and the HTML attributes are read as keys. It ends at a quote followed by a FortiWeb key or by the end of the
-  # log. An HTML attribute is not taken for a key, as its name has no underscore.
+  # quote and the HTML attributes are read as keys. It ends at the first quote followed either by a key that FortiWeb
+  # writes right after `msg`, or only by well-formed key=value pairs until the end of the log.
   - name: parsed_msg
     filter: '{{not original.message.strip().startswith(''{'') and '' msg="'' in original.message}}'
     external:
@@ -20,8 +20,10 @@ pipeline:
         input_field: "{{original.message}}"
         output_field: message
         raise_errors: false
-        pattern: '^(?P<head>.*?) msg="(?P<text>.*?)"(?P<tail>\s*|\s+(?:[a-z0-9]+_[a-z0-9_]+|srccountry|dstcountry|crscore|craction|crlevel)=.*)$'
+        pattern: '^(?P<head>.*?) msg="(?P<text>.*?)"(?P<tail>\s+(?:signature_subclass|signature_id|original_srccountry|srccountry|log_id|crscore)=.*|(?:\s+\w+=(?:"(?:[^"\\]|\\.)*"|[^\s"]*))*\s*)$'
 
+  # The first value of a key is kept: the header comes first, then what follows `msg`, and the request fields come last, so
+  # that a request holding quotes cannot replace a value written by FortiWeb
   - name: parsed_event
     filter: "{{not original.message.strip().startswith('{')}}"
     external:
@@ -29,12 +31,13 @@ pipeline:
       properties:
         input_field: >-
           {%- set parts = parsed_msg.message if parsed_msg is defined and parsed_msg.message is mapping else {} -%}
-          {{ parts.head ~ ' msg=text ' ~ (parts.tail or '') if parts.head else original.message }}
+          {%- set header = original.message.split(' msg=')[0].split(' http_method=')[0].split(' http_host=')[0].split(' http_url=')[0] -%}
+          {{ header ~ ' msg=text ' ~ (parts.tail or '') ~ ' ' ~ parts.head if parts.head else original.message }}
         output_field: message
 
   # The free-text values can hold unescaped quotes (e.g. `<script src="https://...">` in msg), which the kv parsing
-  # reads as extra keys. Only the part before the first free-text key is safe to read the network and time values from:
-  # otherwise a request could forge an IP or the timestamp, or make the event fail with an invalid date.
+  # reads as extra keys. Only the part before the first free-text key is safe to read the network, time and event values from:
+  # otherwise a request could forge an IP, an action or the timestamp, or make the event fail with an invalid date.
   - name: parsed_header
     filter: "{{not original.message.strip().startswith('{')}}"
     external:
@@ -54,13 +57,14 @@ pipeline:
           {%- set ip_keys = ['src', 'src_ip', 'srcip', 'original_src', 'dst', 'dstip', 'trans_src', 'trans_dst'] -%}
           {%- set number_keys = ['src_port', 'srcport', 'dst_port', 'dstport', 'trans_src_port', 'trans_dst_port', 'ibytes', 'obytes'] -%}
           {%- set time_keys = ['eventtime', 'date_time', 'date', 'time', 'timezone', 'timezone_dayst'] -%}
+          {%- set header_keys = ['type', 'subtype', 'main_type', 'action', 'policy', 'service', 'proto', 'pri', 'status', 'reason', 'device_id', 'devid', 'devname', 'severity', 'severity_level', 'trigger_policy'] -%}
           {%- set event = parsed_event.message if parsed_event is defined and parsed_event.message is mapping else {} -%}
           {%- set header = event if original.message.strip().startswith('{') else parsed_header.message or {} -%}
           {%- set parts = parsed_msg.message if parsed_msg is defined and parsed_msg.message is mapping else {} -%}
           {%- set placeholders = ['', 'none', 'n/a', 'unknown', '""', '"none"', '"n/a"', '"unknown"'] -%}
           {%- set pairs -%}
           {%- for key, raw in event.items() -%}
-          {%- set value = header.get(key) if key in ip_keys + number_keys + time_keys else ((parts.text or '') | trim if key == 'msg' and parts.head else raw) -%}
+          {%- set value = header.get(key) if key in ip_keys + number_keys + time_keys + header_keys else ((parts.text or '') | trim if key == 'msg' and parts.head else raw) -%}
           {%- set text = '' if value is none or value is mapping or value is iterable and value is not string else value | string -%}
           {%- set valid = text | is_ipaddress if key in ip_keys else (text.isdecimal() if key in number_keys else true) -%}
           {%- if valid and text.strip().lower() not in placeholders -%}
@@ -74,7 +78,7 @@ pipeline:
           {{ out }}
         output_field: message
 
-  # An unparsable date makes the whole event fail, so only the first well-formed candidate is kept: eventtime (epoch in
+  # An unparsable date makes the whole event fail, so only the first candidate that exists in the calendar is kept: eventtime (epoch in
   # s, ms, us or ns), date_time, then date + time. The latter needs an offset: `timezone` ignores daylight saving, so it
   # is trusted only when `timezone_dayst` agrees. That one has a reversed sign: `(GMT+1:00)...` and `GMTc-1`.
   - name: event_time
@@ -91,7 +95,7 @@ pipeline:
           {{ r.eventtime }} {{ r.date_time }} {{ r.date ~ 'T' ~ r.time ~ offset[0] ~ offset[1:].rjust(5, '0') if certain and r.date and r.time else 'None' }}
         output_field: message
         raise_errors: false
-        pattern: '^(?:.*? )??(?P<value>\d{10}(?:\d{3}){0,3}|\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d))(?: .*)?$'
+        pattern: '^(?:.*? )??(?P<value>\d{10}(?:\d{3}){0,3}|(?:\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|1\d|2[0-8]))|(?:\d{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d))(?: .*)?$'
 
   - name: parsed_date
     filter: "{{event_time.message is mapping and event_time.message.value is defined}}"
@@ -142,7 +146,7 @@ stages:
           observer.name: "{{record.message.devname}}"
           observer.product: "{{'FortiADC' if (record.message.subtype or '').startswith('slb_') or (record.message.device_id or '').startswith('FADV') else 'FortiWeb'}}"
           observer.serial_number: "{{record.message.device_id or record.message.devid}}"
-          observer.type: "waf"
+          observer.type: "{{'load-balancer' if (record.message.subtype or '').startswith('slb_') or (record.message.device_id or '').startswith('FADV') else 'waf'}}"
           observer.vendor: "Fortinet"
           rule.category: "{{record.message.signature_subclass}}"
           rule.id: "{{record.message.signature_id or record.message.sigid}}"
@@ -189,7 +193,7 @@ stages:
 
       - set:
           url.original: "{{record.message.http_url}}"
-        filter: "{{record.message.http_host is not defined}}"
+        filter: "{{record.message.http_host is not defined or (record.message.http_url or '').lower().startswith(('http://', 'https://'))}}"
 
       # Without a matched field, `matched_pattern` is the meaningless literal `name`
       - set:
