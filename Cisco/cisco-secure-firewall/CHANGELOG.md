@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.20] - 2026-12-30
 
+### Added
+
+- Add fixtures for messages 106021, 110002, 302013 to 302016, 302020, 313001, 419002, 609001, 710003, 710005, 722022, 725002, 725007 and 750006
+
+### Changed
+
+- Rename test fixtures by topic (`test_<topic>_00X.json`)
+
+### Removed
+
+- Remove redundant test fixtures
+
 ### Fixed
 
 - Fix existing ECS fields:
