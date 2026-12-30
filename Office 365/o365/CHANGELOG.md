@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-30
+
+### Changed
+
+- Extend parsing of existing ECS fields to the Exchange `Send`, `SendAs` and `SendOnBehalf` operations:
+  - `email.from.address`: parse `MailboxOwnerUPN` (`Send`), `SendAsUserSmtp` (`SendAs`) or `SendOnBehalfOfUserSmtp` (`SendOnBehalf`)
+
 ## [1.0.8] - 2026-12-24
 
 ### Added
