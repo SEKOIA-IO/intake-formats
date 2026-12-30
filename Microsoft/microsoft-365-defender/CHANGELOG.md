@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.15] - 2026-12-29
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `file.hash.md5`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `file.hash.sha1`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `file.hash.sha256`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `process.hash.md5`: leave out hashes made only of zeros, sent when the hash is unknown
+  - `related.hash`: leave out hashes made only of zeros, sent when the hash is unknown
+
 ## [1.0.14] - 2026-12-04
 
 ### Added

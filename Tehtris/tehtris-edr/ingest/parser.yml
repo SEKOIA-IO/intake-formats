@@ -28,10 +28,123 @@ pipeline:
         pattern: "(%{APPLICATION_POLICY}|%{URL_DETECTED}|%{MALICIOUS_MACRO})"
         custom_patterns:
           TID: "T%{BASE10NUM}"
-          APPLICATION_POLICY: 'Application policy: %{DATA:rulename} \(\[I\] %{TID:technique_id} %{DATA:technique_name}\)'
+          APPLICATION_POLICY: 'Application policy: %{DATA:policy} \(%{INFORMATION_RULE:rule}\)'
+          INFORMATION_RULE: '\[I\] %{TID:technique_id} %{DATA:technique_name}'
           URL_DETECTED: 'URLs detected in a document file\n\nRemediation: %{DATA:remediation_status}\n\nSuspicious URLs:\n- %{URI:url}%{GREEDYDATA}'
           MALICIOUS_MACRO: 'Potential malicious VBA code detected in a document file\n- %{DATA:detection_status}\n\nRemediation: %{DATA:remediation_status}\n\nBehaviors:\n- %{DATA:behavior_status}\n\nSuspicious macros sha1:\n- %{BASE16NUM:macro_sha1}%{GREEDYDATA}'
+  - name: extract_identity
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.uid or json_event.message.reportName}}"
+        pattern: "^(local audit )?%{UUID:agent_id};%{DATA:platform};%{DATA:hostname}(;%{GREEDYDATA:domain})?$"
+  - name: extract_agent_version
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: "^EDR connected( for the first time)? %{NOTSPACE:version}$"
+    filter: '{{json_event.message.eventName == "access_logs"}}'
+  - name: extract_remediation
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s)(.*?\n)?%{REMEDIATION:status}(\n.*)?'
+        custom_patterns:
+          REMEDIATION: '(No remediation taken|Process (already exited|terminated|termination failed)|File (already |not )?quarantined|Quarantine (failed|aborted))[^\n]*'
+  - name: extract_dll
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?DLL path: %{LINE:path}\nDLL sha256: %{BASE16NUM:sha256}(\n.*)?'
+        custom_patterns:
+          LINE: '[^\n]+'
+  - name: extract_document_url
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?Suspicious URLs:\n- %{URI:url}(\n.*)?'
+    filter: '{{json_event.message.eventName == "oletools"}}'
+  - name: extract_document_urls
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?Suspicious URLs:\n- %{ITEMS:urls}(\n.*)?'
+        custom_patterns:
+          ITEMS: '[^\n]+(\n- [^\n]+)*'
+    filter: '{{json_event.message.eventName == "oletools"}}'
+  - name: extract_macro_status
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?VBA code detected in a document file\n- %{LINE:detection_status}(\n.*)?'
+        custom_patterns:
+          LINE: '[^\n]+'
+    filter: '{{json_event.message.eventName == "oletools"}}'
+  - name: extract_macro_behaviors
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?Behaviors:\n- %{ITEMS:behaviors}\n\nSuspicious macros sha1:\n- %{ITEMS:sha1}'
+        custom_patterns:
+          ITEMS: '[^\n]+(\n- [^\n]+)*'
+    filter: '{{json_event.message.eventName == "oletools"}}'
+  - name: extract_device
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.description}}"
+        pattern: '(?s).*?\nDescription: %{LINE:description}\nManufacturer: %{LINE:manufacturer}\nVendor name: %{LINE:vendor_name}(\nDevice name: %{LINE:product_name})?'
+        custom_patterns:
+          LINE: '[^\n]+'
+    filter: '{{json_event.message.eventName == "usb"}}'
+  - name: extract_registry
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.registry_key}}"
+        pattern: '^%{HIVE:hive}\\%{GREEDYDATA:key}$'
+        custom_patterns:
+          HIVE: "HKEY_[A-Z_]+"
+    filter: "{{json_event.message.registry_key != null}}"
+  - name: extract_publisher
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.publisherName__}}"
+        pattern: "^O=%{DATA:organization},L=%{GREEDYDATA}$"
+    filter: "{{json_event.message.publisherName__ != null}}"
+  - name: extract_vulnerability
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{json_event.message.name}}"
+        pattern: "%{DATA}%{CVE:id}%{GREEDYDATA}"
+        custom_patterns:
+          CVE: 'CVE-\d{4}-\d+'
+    filter: '{{json_event.message.eventName != null and json_event.message.eventName.endswith("Vuln")}}'
   - name: set_common_fields
+  - name: set_threat_fields
+  - name: set_device_fields
+  - name: set_vulnerability_fields
   - name: set_tehtris_fields
 
 stages:
@@ -44,7 +157,8 @@ stages:
           event.severity: "{{json_event.message.lvl}}"
           event.type: ["info"]
           event.code: "{{json_event.message.egKBId}}"
-          agent.id: "{{json_event.message.uuid__}}"
+          agent.id: "{{json_event.message.uuid__ or extract_identity.message.agent_id}}"
+          agent.version: "{{extract_agent_version.message.version or json_event.message.agent.version}}"
           observer.type: "sensor"
           observer.vendor: "Tehtris"
           observer.product: "Tehtris EDR"
@@ -58,16 +172,31 @@ stages:
         filter: "{{json_event.message.ipDst| is_ipaddress}}"
 
       - set:
-          host.domain: "{{json_event.message.domain__}}"
-          host.hostname: "{{json_event.message.hostname__}}"
-          host.os.platform: "{{json_event.message.os__}}"
+          host.architecture: "{{json_event.message.os_architecture__}}"
+          host.domain: "{{json_event.message.domain__ or extract_identity.message.domain}}"
+          host.hostname: "{{json_event.message.hostname__ or extract_identity.message.hostname}}"
+          host.os.platform: "{{json_event.message.os__ or extract_identity.message.platform}}"
           host.os.version: "{{json_event.message.os_version__}}"
           user.name: "{{json_event.message.username}}"
           file.mtime: "{{json_event.message.mtime}}"
           file.accessed: "{{json_event.message.atime}}"
+          file.path: "{{json_event.message.path}}"
+          file.name: "{{json_event.message.path | basename}}"
+          file.directory: "{{json_event.message.path | dirname}}"
           file.hash.sha256: "{{json_event.message.sha256}}"
-          rule.name: "{{extract_info.message.rulename}}"
-          url.original: "{{extract_info.message.url}}"
+          file.code_signature.status: "{{json_event.message.signatureStatus__}}"
+          file.code_signature.subject_name: "{{extract_publisher.message.organization}}"
+          file.pe.file_version: "{{json_event.message.fileVersion__}}"
+          file.pe.original_file_name: "{{json_event.message.originalFilename__}}"
+          file.pe.product: "{{json_event.message.productName__}}"
+          dll.path: "{{extract_dll.message.path}}"
+          dll.name: "{{extract_dll.message.path | basename}}"
+          dll.hash.sha256: "{{extract_dll.message.sha256}}"
+          process.pid: "{{json_event.message.pid}}"
+          process.parent.pid: "{{json_event.message.ppid}}"
+          registry.path: "{{json_event.message.registry_key}}"
+          registry.key: "{{extract_registry.message.key}}"
+          url.original: "{{extract_info.message.url or extract_document_url.message.url}}"
       # on Windows, ctime is the creation date of the file
       - set:
           file.created: "{{json_event.message.ctime}}"
@@ -75,55 +204,205 @@ stages:
       - set:
           file.ctime: "{{json_event.message.ctime}}"
         filter: '{{json_event.message.os__ != "windows"}}'
+      - translate:
+        dictionary:
+          "linux": "linux"
+          "windows": "windows"
+        mapping:
+          json_event.message.os__: host.os.type
+          extract_identity.message.platform: host.os.type
+      - translate:
+        dictionary:
+          "HKEY_CLASSES_ROOT": "HKCR"
+          "HKEY_CURRENT_CONFIG": "HKCC"
+          "HKEY_CURRENT_USER": "HKCU"
+          "HKEY_LOCAL_MACHINE": "HKLM"
+          "HKEY_USERS": "HKU"
+        mapping:
+          extract_registry.message.hive: registry.hive
+      # the policy is the one of the rule, or the first one when there is no rule
+      - set:
+          rule.name: '{{json_event.message.matches__ | selectattr("rules", "defined") | map(attribute="rules") | sum(start=[]) | map(attribute="name") | first}}'
+          rule.ruleset: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_name") | first}}'
+        filter: "{{json_event.message.matches__ | default([], true) | length > 0}}"
+      - set:
+          rule.name: "{{extract_info.message.rule}}"
+          rule.ruleset: "{{extract_info.message.policy}}"
       - set:
           process.start: "{{read_process_start_date.datetime}}"
         filter: "{{json_event.message.pCreateDatetime != null or json_event.message.pCreateDateTime != null}}"
       - set:
-          file.path: "{{json_event.message.path}}"
-          file.name: "{{json_event.message.path | basename}}"
-          file.directory: "{{json_event.message.path | dirname}}"
-        filter: "{{json_event.message.cmdline == null}}"
-      - set:
-          process.pid: "{{json_event.message.pid}}"
           process.command_line: "{{json_event.message.cmdline}}"
-          process.parent.pid: "{{json_event.message.ppid}}"
+        filter: "{{json_event.message.cmdline != null}}"
+      # path can be a script, a library, a shortcut or a document instead of the image of the process
+      - set:
           process.executable: "{{json_event.message.path}}"
           process.name: "{{json_event.message.path | basename}}"
-        filter: "{{json_event.message.cmdline != null}}"
+        filter: >-
+          {{json_event.message.cmdline != null and json_event.message.path != null and not (json_event.message.path | lower).endswith((
+          ".bash", ".bat", ".cmd", ".fish", ".hta", ".js", ".jse", ".lua", ".php", ".pl", ".ps1", ".psd1", ".psm1", ".py", ".rb", ".sh",
+          ".vbe", ".vbs", ".wsf", ".zsh",
+          ".cpl", ".dll", ".ocx", ".so",
+          ".egambit", ".lnk", ".url",
+          ".doc", ".docm", ".docx", ".dot", ".dotm", ".dotx", ".pdf", ".ppt", ".pptm", ".pptx", ".rtf",
+          ".xla", ".xlam", ".xls", ".xlsb", ".xlsm", ".xlsx"
+          ))}}
       - set:
           user.name: '{{json_event.message.username.split("\\") | last}}'
           user.domain: '{{json_event.message.username.split("\\")[0:-1] | join("\\")}}'
         filter: '{{json_event.message.username != null and "\\" in json_event.message.username}}'
       - set:
           event.kind: "alert"
-        filter: '{{json_event.message.eventName != null and json_event.message.eventName.endswith("Alert")}}'
+        filter: '{{json_event.message.eventName != null and (json_event.message.eventName.endswith("Alert") or json_event.message.eventName == "eventLog")}}'
       - translate:
         dictionary:
+          "access_logs": ["host"]
           "antivirusAlert": ["malware"]
+          "criticalVuln": ["vulnerability"]
+          "eventLog": ["intrusion_detection"]
+          "highVuln": ["vulnerability"]
+          "newHost": ["host"]
+          "oletools": ["file"]
+          "usb": ["host"]
         mapping:
           json_event.message.eventName: event.category
         fallback: ["process"]
+      - set:
+          event.category: ["registry"]
+          event.type: ["change"]
+        filter: "{{json_event.message.registry_key != null}}"
+  set_threat_fields:
+    actions:
+      - set:
+          threat.framework: "MITRE ATT&CK"
+          threat.tactic.id: "{{json_event.message.threat.tactic.id}}"
+          threat.tactic.name: "{{json_event.message.threat.tactic.name}}"
+          threat.technique.id: "{{json_event.message.threat.technique.id}}"
+          threat.technique.name: "{{json_event.message.threat.technique.name}}"
+        filter: "{{json_event.message.threat != null}}"
+      - set:
+          threat.framework: "MITRE ATT&CK"
+          threat.technique.id: >-
+            {%- set values = [] -%}
+            {%- for item in json_event.message.mitreTechs.split(",") -%}
+              {%- set _ = values.append(item.split("|") | first) -%}
+            {%- endfor -%}
+            {{ values }}
+          threat.technique.name: >-
+            {%- set values = [] -%}
+            {%- for item in json_event.message.mitreTechs.split(",") -%}
+              {%- set _ = values.append(item.split("|") | last) -%}
+            {%- endfor -%}
+            {{ values }}
+        filter: '{{json_event.message.mitreTechs != null and json_event.message.mitreTechs != ""}}'
+      - set:
+          threat.framework: "MITRE ATT&CK"
+          threat.tactic.id: >-
+            {%- set values = [] -%}
+            {%- for item in json_event.message.mitreTacs.split(",") -%}
+              {%- set _ = values.append(item.split("|") | first) -%}
+            {%- endfor -%}
+            {{ values }}
+          threat.tactic.name: >-
+            {%- set values = [] -%}
+            {%- for item in json_event.message.mitreTacs.split(",") -%}
+              {%- set _ = values.append(item.split("|") | last) -%}
+            {%- endfor -%}
+            {{ values }}
+        filter: '{{json_event.message.mitreTacs != null and json_event.message.mitreTacs != ""}}'
+      - set:
+          threat.framework: "MITRE ATT&CK"
+          threat.technique.id: "{{json_event.message.mitre__}}"
+        filter: "{{json_event.message.mitre__ | default([], true) | length > 0}}"
+      # the technique of the matching rule prevails over the ones of the event type
       - set:
           threat.technique.id: "{{extract_info.message.technique_id}}"
           threat.technique.name: "{{extract_info.message.technique_name}}"
           threat.framework: "MITRE ATT&CK"
         filter: '{{extract_info.message.get("technique_id") != None}}'
+  set_device_fields:
+    actions:
+      - set:
+          device.manufacturer: "{{extract_device.message.manufacturer}}"
+          device.product.id: "{{json_event.message.product}}"
+          device.product.name: "{{extract_device.message.product_name}}"
+          device.serial_number: "{{json_event.message.serial}}"
+          device.type: "{{json_event.message.class}}"
+          device.vendor.id: "{{json_event.message.vendor}}"
+          device.vendor.name: "{{extract_device.message.vendor_name}}"
+          tehtris.edr.device.description: "{{extract_device.message.description}}"
+          tehtris.edr.device.install_date: "{{json_event.message.install_date}}"
+        filter: '{{json_event.message.eventName == "usb"}}'
+  set_vulnerability_fields:
+    actions:
+      - set:
+          vulnerability.description: "{{json_event.message.name}}"
+          vulnerability.severity: "{{json_event.message.eventName[:-4] | capitalize}}"
+        filter: '{{json_event.message.eventName != null and json_event.message.eventName.endswith("Vuln")}}'
+      - set:
+          vulnerability.enumeration: "CVE"
+          vulnerability.id: "{{extract_vulnerability.message.id}}"
+        filter: '{{extract_vulnerability.message.get("id") != None}}'
+      - set:
+          vulnerability.report_id: "{{json_event.message.reportHash}}"
+          vulnerability.scanner.vendor: "Tehtris"
+          tehtris.edr.vulnerability.count.critical: "{{json_event.message.critical}}"
+          tehtris.edr.vulnerability.count.high: "{{json_event.message.high}}"
+          tehtris.edr.vulnerability.count.info: "{{json_event.message.info}}"
+          tehtris.edr.vulnerability.count.low: "{{json_event.message.low}}"
+          tehtris.edr.vulnerability.count.medium: "{{json_event.message.medium}}"
+          tehtris.edr.vulnerability.plugin_id: "{{json_event.message.pluginID}}"
+          tehtris.edr.vulnerability.task_id: "{{json_event.message.taskID}}"
+        filter: "{{json_event.message.reportHash != null}}"
   set_tehtris_fields:
     actions:
       - set:
           tehtris.edr.event.id: "{{json_event.message.id}}"
+          tehtris.edr.event.alert_type: "{{json_event.message.alert_type}}"
           tehtris.edr.event.appliance.id: "{{json_event.message.rflId}}"
+          tehtris.edr.event.appliance.name: "{{json_event.message.appName}}"
+          tehtris.edr.event.correlated_events: "{{json_event.message.correlated_events}}"
+          tehtris.edr.event.diagnosis: "{{json_event.message.diagnosis}}"
           tehtris.edr.event.egKBId: "{{json_event.message.egKBId}}"
+          tehtris.edr.event.family: "{{json_event.message.egKBFamily | trim}}"
+          tehtris.edr.event.name: "{{json_event.message.egKBName | trim}}"
+          tehtris.edr.event.submodule: "{{json_event.message.submodule__}}"
           tehtris.edr.event.tag: "{{json_event.message.tag}}"
           tehtris.edr.event.type: "{{json_event.message.eventName}}"
-          tehtris.edr.event.location: "{{json_event.message.location}}"
-          tehtris.edr.event.remediation_status: "{{extract_info.message.remediation_status}}"
+          tehtris.edr.event.location: "{{json_event.message.location or json_event.message.location__}}"
+          tehtris.edr.event.remediation_status: "{{extract_info.message.remediation_status or extract_remediation.message.status}}"
           tehtris.edr.host.os.release: "{{json_event.message.os_release__}}"
           tehtris.edr.host.os.architecture: "{{json_event.message.os_architecture__}}"
           tehtris.edr.host.is_server: "{{json_event.message.os_server__}}"
           tehtris.edr.file.macro.is_malicious: "{{json_event.message.maliciousMacro}}"
-          tehtris.edr.file.macro.sha1: "{{extract_info.message.macro_sha1}}"
-          tehtris.edr.file.macro.behavior_status: "{{extract_info.message.behavior_status}}"
-          tehtris.edr.file.macro.detection_status: "{{extract_info.message.detection_status}}"
+          tehtris.edr.file.macro.malicious_count: "{{json_event.message.maliciousMacro}}"
+          tehtris.edr.file.macro.first_time_count: "{{json_event.message.firstTimeMacro}}"
+          tehtris.edr.file.macro.total_count: "{{json_event.message.unknownMacro}}"
+          tehtris.edr.file.macro.detection_status: "{{extract_info.message.detection_status or extract_macro_status.message.detection_status}}"
+          tehtris.edr.file.publisher: "{{json_event.message.publisherName__}}"
+          tehtris.edr.file.signature_type: "{{json_event.message.signatureType__}}"
+          tehtris.edr.antivirus.hash_last_update: "{{json_event.message.hash_last_update}}"
           tehtris.edr.antivirus.total: "{{json_event.message.total}}"
           tehtris.edr.antivirus.positives: "{{json_event.message.positives}}"
+          tehtris.edr.cyberia.confidence: "{{json_event.message.confidence__}}"
+          tehtris.edr.cyberia.confidence_threshold: "{{json_event.message.confidence_threshold__}}"
+          tehtris.edr.cyberia.engine_version: "{{json_event.message.ai_engine_version__}}"
+      - set:
+          tehtris.edr.file.macro.behavior_status: '{{extract_macro_behaviors.message.behaviors.split("\n- ") | unique | list}}'
+          tehtris.edr.file.macro.sha1: '{{extract_macro_behaviors.message.sha1.split("\n- ") | unique | list}}'
+        filter: '{{extract_macro_behaviors.message.get("sha1") != None}}'
+      # url.original only holds the first URL
+      - set:
+          tehtris.edr.file.urls: '{{extract_document_urls.message.urls.split("\n- ") | unique(case_sensitive=true) | list}}'
+        filter: '{{extract_document_urls.message.get("urls") != None}}'
+      - set:
+          tehtris.edr.antivirus.tags: '{{json_event.message.tags.split(", ")}}'
+        filter: '{{json_event.message.tags != null and json_event.message.tags != ""}}'
+      - set:
+          tehtris.edr.policy.rule_index: '{{json_event.message.matches__ | selectattr("rules", "defined") | map(attribute="rules") | sum(start=[]) | map(attribute="index") | first}}'
+          tehtris.edr.policy.type: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_type") | first}}'
+          tehtris.edr.policy.uuid: '{{(json_event.message.matches__ | selectattr("rules") | list + json_event.message.matches__) | map(attribute="policy_uuid") | first}}'
+        filter: "{{json_event.message.matches__ | default([], true) | length > 0}}"
+      - set:
+          tehtris.edr.sandbox.score: '{{json_event.message.signatures | replace("%", "") | int}}'
+        filter: "{{json_event.message.signatures != null}}"
