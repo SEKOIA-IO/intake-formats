@@ -1,23 +1,12 @@
 name: cisco-secure-firewall
 ignored_values: ["*****"]
 pipeline:
-  - name: pre_parsing
-    external:
-      name: grok.match
-      properties:
-        input_field: "original.message"
-        output_field: pre_message
-        pattern: '((<[0-9]+>)?(%{SYSLOGTIMESTAMP:timestamp}|%{TIMESTAMP_ISO8601:timestamp})?(%{IP:log_ip})?(%{SPACE}%{DATA:log_hostname}%{SPACE})?(\:)?\%%{PRODUCT_NAME:product}\-[0-9]{1}\-%{MESSAGE_NUMBER:message_number_grok}\:? %{GREEDYDATA:raw_message})|\s?%{GREEDYDATA:raw_message}'
-        custom_patterns:
-          MESSAGE_NUMBER: "[0-9]{6}"
-          PRODUCT_NAME: "(FTD|ASA|NGIPS)"
-
   - name: parsed_event_withoutproduct
-    filter: "{{not pre_parsing.pre_message.message_number_grok}}"
+    filter: "{{not ('%ASA-' in original.message or '%FTD-' in original.message or '%NGIPS-' in original.message)}}"
     external:
       name: grok.match
       properties:
-        input_field: "{{pre_parsing.pre_message.raw_message}}"
+        input_field: "{{original.message | trim}}"
         output_field: message
         pattern: "%{Group_1}|%{Group_2}|%{Group_3}|%{Group_4}|%{Group_5}|%{Group_6}|%{Group_7}|%{Group_8}|%{Group_9}|%{Group_10}"
         custom_patterns:
@@ -38,6 +27,29 @@ pipeline:
           Group_10: "%{Group_10_message:cisco_message}, Process = %{DATA:process_name}, PC = %{DATA:instruction_pointer}, Call stack = %{GREEDYDATA:call_stack}"
           Group_10_message: "Task ran for %{DATA:duration} msec"
 
+  - name: pre_parsing
+    external:
+      name: grok.match
+      properties:
+        input_field: "{%- set app = ((original.log or {}).syslog or {}).appname or '' -%}{%- if app.startswith(('%ASA-', '%FTD-', '%NGIPS-')) and not ('%ASA-' in original.message or '%FTD-' in original.message or '%NGIPS-' in original.message) and not parsed_event_withoutproduct.message -%}{{ app }}: {% endif -%}{{ original.message }}"
+        output_field: pre_message
+        pattern: '((<[0-9]+>)?:?%{SPACE}(%{CISCO_TIMESTAMP:timestamp}|%{CISCO_TIMESTAMP_WITHOUT_YEAR})?:?%{SPACE}(%{IPORHOST:log_hostname}%{SPACE})?:?%{SPACE}\%%{PRODUCT_NAME:product}\-(%{CISCO_CLASS:log_class}?\-)?[0-9]\-%{MESSAGE_NUMBER:message_number_grok}\:? %{GREEDYDATA:raw_message})|\s?%{GREEDYDATA:raw_message}'
+        custom_patterns:
+          MESSAGE_NUMBER: "[0-9]{6}"
+          CISCO_CLASS: "[A-Za-z][A-Za-z0-9_-]*"
+          CISCO_TIMESTAMP: "%{TIMESTAMP_ISO8601}|%{YEAR} %{MONTH} +%{MONTHDAY} %{TIME}( [A-Z]{3,4})?|%{MONTH} +%{MONTHDAY} %{YEAR} %{TIME}( [A-Z]{3,4})?"
+          CISCO_TIMESTAMP_WITHOUT_YEAR: "%{MONTH} +%{MONTHDAY} %{TIME}( [A-Z]{3,4})?"
+          PRODUCT_NAME: "(FTD|ASA|NGIPS)"
+
+  - name: parsed_date
+    filter: "{{pre_parsing.pre_message.timestamp | default('', true) | length > 0}}"
+    external:
+      name: date.parse
+      properties:
+        input_field: "{{pre_parsing.pre_message.timestamp}}"
+        output_field: date
+        timezone: "UTC"
+
   - name: parsed_event
     external:
       name: grok.case_match
@@ -53,74 +65,218 @@ pipeline:
           "106012": "%{CISCO_106012}"
           "106014": "%{CISCO_106014}"
           "106015": "%{CISCO_106015}"
+          "106017": "%{CISCO_106017}"
           "106021": "%{CISCO_106021}"
           "106023": "%{CISCO_106023}"
           "106100": "%{CISCO_106100}"
+          "106103": "%{CISCO_106103}"
+          "109100": "%{CISCO_109100}"
           "109201": "%{CISCO_109201}"
+          "109207": "%{CISCO_109207}"
+          "109210": "%{CISCO_109210}"
           "110002": "%{CISCO_110002}"
           "110003": "%{CISCO_110003}"
+          "110006": "%{CISCO_110006_110007}"
+          "110007": "%{CISCO_110006_110007}"
+          "111001": "%{CISCO_111001}"
+          "111004": "%{CISCO_111004}"
           "111007": "%{CISCO_111007}"
           "111008": "%{CISCO_111008}"
           "111009": "%{CISCO_111009}"
           "111010": "%{CISCO_111010}"
           "113004": "%{CISCO_113004}"
           "113005": "%{CISCO_113005}"
+          "113008": "%{CISCO_113008}"
+          "113009": "%{CISCO_113009}"
           "113012": "%{CISCO_113012}"
+          "113014": "%{CISCO_113014}"
+          "113015": "%{CISCO_113015}"
+          "113016": "%{CISCO_113016}"
           "113019": "%{CISCO_113019}"
+          "113022": "%{CISCO_113022_113023}"
+          "113023": "%{CISCO_113022_113023}"
+          "113028": "%{CISCO_EVENT_REASON}"
+          "113034": "%{CISCO_113034}"
           "113039": "%{CISCO_113039}"
+          "113042": "%{CISCO_113042}"
+          "199015": "%{CISCO_199015_199016_199018}"
+          "199016": "%{CISCO_199015_199016_199018}"
+          "199017": "%{CISCO_199017}|%{CISCO_199015_199016_199018}"
+          "199018": "%{CISCO_199015_199016_199018}"
           "199019": "%{CISCO_199019}"
-          "302013": "%{CISCO_302013_302014_302015_302016}"
+          "199025": "%{CISCO_EVENT_REASON}"
+          "201008": "%{CISCO_EVENT_REASON}"
+          "201010": "%{CISCO_201010}"
+          "302010": "%{CISCO_EVENT_REASON}"
+          "302013": "%{CISCO_302013_302015_OUTBOUND}|%{CISCO_302013_302014_302015_302016}"
           "302014": "%{CISCO_302013_302014_302015_302016}"
-          "302015": "%{CISCO_302013_302014_302015_302016}"
+          "302015": "%{CISCO_302013_302015_OUTBOUND}|%{CISCO_302013_302014_302015_302016}"
           "302016": "%{CISCO_302013_302014_302015_302016}"
-          "302020": "%{CISCO_302020_302021}"
+          "302020": "%{CISCO_302020_OUTBOUND}|%{CISCO_302020_302021}"
           "302021": "%{CISCO_302020_302021}"
+          "303002": "%{CISCO_303002}"
           "304001": "%{CISCO_304001}"
+          "305009": "%{CISCO_305009_305010}"
+          "305010": "%{CISCO_305009_305010}"
           "305011": "%{CISCO_305011_305012}"
           "305012": "%{CISCO_305011_305012}"
+          "308001": "%{CISCO_EVENT_REASON}"
           "313001": "%{CISCO_313001_313004_313008}"
           "313004": "%{CISCO_313001_313004_313008}"
           "313005": "%{CISCO_313005}"
           "313008": "%{CISCO_313001_313004_313008}"
+          "313009": "%{CISCO_313009}"
+          "314001": "%{CISCO_314001}"
+          "315011": "%{CISCO_315011}"
+          "317077": "%{CISCO_317077_317078}"
+          "317078": "%{CISCO_317077_317078}"
+          "322004": "%{CISCO_322004}"
+          "324303": "%{CISCO_324303}"
+          "400011": "%{CISCO_400011_400014_400015}"
+          "400014": "%{CISCO_400011_400014_400015}"
+          "400015": "%{CISCO_400011_400014_400015}"
+          "401004": "%{CISCO_401004}"
           "402117": "%{CISCO_402117}"
           "402119": "%{CISCO_402119}"
+          "403503": "%{CISCO_EVENT_REASON}"
+          "414003": "%{CISCO_414003}"
+          "414007": "%{CISCO_EVENT_REASON}"
+          "418001": "%{CISCO_418001}"
           "419001": "%{CISCO_419001}"
           "419002": "%{CISCO_419002}"
+          "444303": "%{CISCO_EVENT_REASON}"
+          "444306": "%{CISCO_EVENT_REASON}"
           "500004": "%{CISCO_500004}"
+          "502103": "%{CISCO_502103}"
+          "507002": "%{CISCO_507002}"
+          "602101": "%{CISCO_602101}"
           "602303": "%{CISCO_602303_602304}"
           "602304": "%{CISCO_602303_602304}"
+          "602305": "%{CISCO_602305}"
+          "603108": "%{CISCO_603108}"
+          "603109": "%{CISCO_603109}"
+          "604103": "%{CISCO_604103}"
+          "605005": "%{CISCO_605005}"
+          "606001": "%{CISCO_606001_606002_606003_606004}"
+          "606002": "%{CISCO_606001_606002_606003_606004}"
+          "606003": "%{CISCO_606001_606002_606003_606004}"
+          "606004": "%{CISCO_606001_606002_606003_606004}"
+          "607002": "%{CISCO_607002}"
           "609001": "%{CISCO_609001_609002}"
           "609002": "%{CISCO_609001_609002}"
           "611101": "%{CISCO_611101}"
+          "611102": "%{CISCO_611102}"
           "611103": "%{CISCO_611103}"
           "710001": "%{CISCO_710001_710002_710003_710005_710006}"
           "710002": "%{CISCO_710001_710002_710003_710005_710006}"
           "710003": "%{CISCO_710001_710002_710003_710005_710006}"
           "710005": "%{CISCO_710001_710002_710003_710005_710006}"
           "710006": "%{CISCO_710001_710002_710003_710005_710006}"
+          "711004": "%{CISCO_711004}"
+          "713048": "%{CISCO_713048_713255_713257_713904}"
+          "713172": "%{CISCO_713172}"
+          "713255": "%{CISCO_713048_713255_713257_713904}"
+          "713257": "%{CISCO_713048_713255_713257_713904}"
+          "713259": "%{CISCO_713259}"
+          "713903": "%{CISCO_713903}"
+          "713904": "%{CISCO_713048_713255_713257_713904}"
+          "716002": "%{CISCO_716002}"
           "716039": "%{CISCO_716039}"
           "716058": "%{CISCO_716058}"
-          "713172": "%{CISCO_713172}"
           "716059": "%{CISCO_716059}"
+          "716615": "%{CISCO_716615_716616}"
+          "716616": "%{CISCO_716615_716616}"
+          "717009": "%{CISCO_717009}"
+          "717022": "%{CISCO_717022}"
+          "717025": "%{CISCO_EVENT_REASON}"
+          "717027": "%{CISCO_EVENT_REASON}"
+          "717028": "%{CISCO_EVENT_REASON}"
+          "717029": "%{CISCO_717029}"
+          "717030": "%{CISCO_EVENT_REASON}"
+          "717054": "%{CISCO_717054_717055}"
+          "717055": "%{CISCO_717054_717055}"
+          "717058": "%{CISCO_EVENT_REASON}"
+          "721016": "%{CISCO_721016}"
+          "721018": "%{CISCO_721018}"
+          "722003": "%{CISCO_722003}"
+          "722010": "%{CISCO_722010}"
           "722011": "%{CISCO_722011}"
           "722012": "%{CISCO_722012}"
           "722022": "%{CISCO_722022_722023}"
           "722023": "%{CISCO_722022_722023}"
           "722028": "%{CISCO_722028}"
+          "722029": "%{CISCO_722029}"
+          "722030": "%{CISCO_722030}"
+          "722031": "%{CISCO_722031}"
           "722032": "%{CISCO_722032_722034}"
           "722033": "%{CISCO_722033}"
           "722034": "%{CISCO_722032_722034}"
+          "722035": "%{CISCO_722035_722036}"
+          "722036": "%{CISCO_722035_722036}"
           "722037": "%{CISCO_722037}"
+          "722041": "%{CISCO_722041}"
           "722051": "%{CISCO_722051}|%{CISCO_722051_1}"
+          "722055": "%{CISCO_722055}"
           "725001": "%{CISCO_725001}"
-          "733100": "%{CISCO_733100}"
           "725002": "%{CISCO_725002}"
           "725003": "%{CISCO_725003}"
+          "725004": "%{CISCO_725004}"
+          "725005": "%{CISCO_725005}"
           "725006": "%{CISCO_725006}"
           "725007": "%{CISCO_725007}"
+          "725008": "%{CISCO_725008}"
+          "725010": "%{CISCO_EVENT_REASON}"
+          "725011": "%{CISCO_EVENT_REASON}"
+          "725012": "%{CISCO_725012}"
+          "725014": "%{CISCO_EVENT_REASON}"
+          "725016": "%{CISCO_725016}"
+          "725017": "%{CISCO_725017}"
+          "725021": "%{CISCO_725021_725022}"
+          "725022": "%{CISCO_725021_725022}"
+          "725024": "%{CISCO_725024}"
+          "725026": "%{CISCO_725026}"
+          "733100": "%{CISCO_733100}"
+          "734001": "%{CISCO_734001}"
+          "734003": "%{CISCO_734003}"
+          "735010": "%{CISCO_EVENT_REASON}"
+          "735013": "%{CISCO_EVENT_REASON}"
+          "735014": "%{CISCO_EVENT_REASON}"
+          "737001": "%{CISCO_737001_737003_737006_737034_737035}"
+          "737003": "%{CISCO_737001_737003_737006_737034_737035}"
+          "737006": "%{CISCO_737001_737003_737006_737034_737035}"
+          "737010": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737014": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
           "737016": "%{CISCO_737016}"
+          "737026": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737029": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737031": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737033": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737034": "%{CISCO_737001_737003_737006_737034_737035}"
+          "737035": "%{CISCO_737001_737003_737006_737034_737035}"
+          "737038": "%{CISCO_737010_737014_737026_737029_737031_737033_737038}"
+          "737200": "%{CISCO_737200_737201_737400_737401}"
+          "737201": "%{CISCO_737200_737201_737400_737401}"
+          "737400": "%{CISCO_737200_737201_737400_737401}"
+          "737401": "%{CISCO_737200_737201_737400_737401}"
+          "737404": "%{CISCO_737404}"
+          "746012": "%{CISCO_746012_746013}"
+          "746013": "%{CISCO_746012_746013}"
+          "746016": "%{CISCO_746016}"
+          "750001": "%{CISCO_750001}"
+          "750002": "%{CISCO_750002}"
           "750003": "%{CISCO_750003}"
           "750006": "%{CISCO_750006}"
+          "750007": "%{CISCO_750007}"
+          "750014": "%{CISCO_750014}"
+          "751002": "%{CISCO_751002}"
+          "751022": "%{CISCO_751022}"
+          "752003": "%{CISCO_EVENT_REASON}"
+          "752011": "%{CISCO_EVENT_REASON}"
+          "752012": "%{CISCO_EVENT_REASON}"
+          "752015": "%{CISCO_EVENT_REASON}"
+          "752016": "%{CISCO_EVENT_REASON}"
+          "771002": "%{CISCO_EVENT_REASON}"
+          "805001": "%{CISCO_805001}"
           "852001": "%{CISCO_852001}"
         custom_patterns:
           CISCO_106001: "%{DATA}%{CISCO_DIRECTION:network_direction} %{DATA:network_transport} connection %{CISCO_ACTION:action_name} from %{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port} flags %{GREEDYDATA} on interface %{GREEDYDATA:destination_address}" # Add parsing action.type= connection
@@ -129,62 +285,152 @@ pipeline:
           CISCO_106014: '%{DATA}%{CISCO_ACTION:action_name} %{CISCO_DIRECTION:network_direction} %{DATA:network_transport} src %{DATA:source_address}:%{IP:source_ip}(\(%{DATA}\))? dst %{DATA:destination_address}:%{IP:destination_ip}(\(%{DATA}\))? \(type %{INT:icmp_type}, code %{INT:icmp_code}\)'
           CISCO_106015: '%{CISCO_ACTION:action_name} %{DATA:network_transport} \(%{DATA:action_outcome_reason}\) from %{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port} flags %{DATA} on interface %{GREEDYDATA:destination_address}'
           CISCO_106021: "%{CISCO_ACTION:action_name} %{DATA:network_transport} reverse path check from %{IP:source_ip} to %{IP:destination_ip} on interface %{GREEDYDATA:destination_address}"
-          CISCO_106023: '%{CISCO_ACTION:action_name}( protocol)? %{DATA:network_transport} src %{DATA:source_address}:%{DATA:source_ip}(/%{INT:source_port})?(\(%{DATA}\))? dst %{DATA:destination_address}:%{DATA:destination_ip}(/%{INT:destination_port})?(\(%{DATA}\))?( \(type %{INT:icmp_type}, code %{INT:icmp_code}\))? by access-group "?%{DATA:action_outcome_reason}"? \[%{DATA}, %{DATA}\]'
-          CISCO_106100: 'access-list %{NOTSPACE:action_outcome_reason} %{CISCO_ACTION:action_name} %{DATA:network_transport} %{DATA:source_address}/%{IP:source_ip}\(%{INT:source_port}\)(\(%{DATA}\))? -> %{DATA:destination_address}/%{IP:destination_ip}\(%{INT:destination_port}\)(\(%{DATA}\))? hit-cnt %{INT:network_packets} %{CISCO_INTERVAL:network_duration} \[%{DATA}, %{DATA}\]'
+          CISCO_106023: '%{CISCO_ACTION:action_name}( protocol)? %{DATA:network_transport} src %{DATA:source_address}:(%{IP:source_ip}|%{DATA:source_host})(/%{INT:source_port})?(\(%{DATA}\))? dst %{DATA:destination_address}:(%{IP:destination_ip}|%{DATA:destination_host})(/%{INT:destination_port})?(\(%{DATA}\))?( \(type %{INT:icmp_type}, code %{INT:icmp_code}\))? by access-group "?%{DATA:action_outcome_reason}"? \[%{DATA}, %{DATA}\]'
+          CISCO_106100: 'access-list %{NOTSPACE:action_outcome_reason} %{CISCO_ACTION:action_name} %{DATA:network_transport} %{DATA:source_address}/(%{IP:source_ip}|%{DATA:source_host})\(%{INT:source_port}\)(\(%{DATA}\))? -> %{DATA:destination_address}/(%{IP:destination_ip}|%{DATA:destination_host})\(%{INT:destination_port}\)(\(%{DATA}\))? hit-cnt %{INT:network_packets} %{CISCO_INTERVAL:network_duration} \[%{DATA}, %{DATA}\]'
           CISCO_109201: "UAUTH: Session=%{DATA}, User=%{DATA:user_name}, Assigned IP=%{IP:source_ip}, (?P<action_outcome_reason>Succeeded adding entry.)"
           CISCO_110002: "%{CISCO_REASON:action_name} for %{DATA:network_transport} from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port}"
-          CISCO_110003: '%{GREEDYDATA:action_name} from %{WORD}\:%{IP:source_ip}\/([1-2]?[0-9]|3[0-2]) to %{WORD}\:%{IP:destination_ip}\/([1-2]?[0-9]|3[0-2])(, %{GREEDYDATA:action_outcome_reason})?'
-          CISCO_111007: '%{GREEDYDATA:action_name}: %{IP:source_ip} reading from %{NOTSPACE:network_transport} \[%{DATA:http_method}\]'
+          CISCO_110003: '%{GREEDYDATA:action_name} from %{DATA:source_address}\:%{IP:source_ip}\/%{INT:source_port} to %{DATA:destination_address}\:%{IP:destination_ip}\/%{INT:destination_port}(, %{GREEDYDATA:action_outcome_reason})?'
+          CISCO_111007: '%{DATA:action_name}: (%{IP:source_ip} reading from %{NOTSPACE:network_transport}|console reading from %{NOTSPACE})( \[%{DATA:http_method}\])?'
           CISCO_111008: "User '%{DATA:user_name}' executed the '%{GREEDYDATA:command}' command\\."
           CISCO_111009: "User '%{DATA:user_name}' executed cmd: %{DATA:command}"
           CISCO_111010: "User '%{DATA:user_name}', running '%{DATA:application_name}' from IP %{IP:source_ip}, executed '%{DATA:command}'"
-          CISCO_113004: "%{GREEDYDATA} user (authentication|authorization) %{WORD} : server = (\\s*)?%{IP:destination_ip} : user = %{DATA:user_name}"
+          CISCO_113004: "%{GREEDYDATA} user (authentication|authorization|accounting) %{WORD} : server = (\\s*)?%{IP:destination_ip} : user = %{DATA:user_name}"
           CISCO_113005: "%{DATA} user authentication %{WORD} : reason = %{DATA} : server = (\\s*)?%{IP:destination_ip} : user = %{DATA:user_name} : user IP = %{IP:source_ip}"
           CISCO_113012: "%{GREEDYDATA} user authentication %{WORD} : local database : user = %{DATA:user_name}"
-          CISCO_113019: "Group = %{GREEDYDATA:user_group}, Username = %{WORD:user_name}, IP = %{IP:source_ip}, %{DATA:action_outcome_reason}.Session Type: %{DATA:session_type}, Duration: %{DATA:special_duration}, Bytes xmt: %{DATA:bytes_xmt}, Bytes rcv: %{DATA:bytes_rcv}, Reason: %{GREEDYDATA:action_outcome_reason}"
-          CISCO_113039: "Group <%{GREEDYDATA:user_group}> User <%{USER:user_name}> IP <%{IP:source_ip}> (?P<action_outcome_reason>AnyConnect parent session started.)"
+          CISCO_113019: "Group = %{GREEDYDATA:user_group}, Username = %{DATA:user_name}, IP = %{IP:source_ip}, %{DATA:action_outcome_reason}.Session Type: %{DATA:session_type}, Duration: %{DATA:special_duration}, Bytes xmt: %{DATA:bytes_xmt}, Bytes rcv: %{DATA:bytes_rcv}, Reason: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_113039: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> (?P<action_outcome_reason>AnyConnect parent session started.)"
           CISCO_199019: '%{GREEDYDATA} %{DURATION} %{WORD:process_name}\[%{GREEDYDATA:process_id}\]: %{GREEDYDATA:result}'
-          CISCO_302013_302014_302015_302016: '%{CISCO_ACTION:action_name}(?: %{CISCO_DIRECTION:network_direction})? %{DATA:network_transport} connection %{INT} for %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}( \(%{IP:source_nat_ip}/%{INT:source_nat_port}\))?(\(%{CISCO_USER}\))?(\(%{DATA}\))? to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port}( \(%{IP:destination_nat_ip}/%{INT:destination_nat_port}\))?(\(%{DATA}\))?( duration %{DATA:network_duration} bytes %{INT:network_bytes})?%{DATA}( \(%{DATA:user_name}\))?'
+          CISCO_302013_302014_302015_302016: '%{CISCO_ACTION:action_name}(?: %{CISCO_DIRECTION:network_direction})? %{DATA:network_transport} connection %{INT} for %{DATA:source_address}:(%{IP:source_ip}|%{CISCO_HOST:source_host})/%{INT:source_port}( \((%{IP:source_nat_ip}|%{CISCO_HOST})/%{INT:source_nat_port}\))?(\(%{CISCO_USER}\))?(\(%{DATA}\))? to %{DATA:destination_address}:(%{IP:destination_ip}|%{CISCO_HOST:destination_host})/%{INT:destination_port}( \((%{IP:destination_nat_ip}|%{CISCO_HOST})/%{INT:destination_nat_port}\))?(\(%{DATA}\))?( duration %{DATA:network_duration} bytes %{INT:network_bytes})?%{DATA}( \((%{CISCO_USER}|%{DATA:user_name})\))?'
+          CISCO_302013_302015_OUTBOUND: '%{CISCO_ACTION:action_name} (?P<network_direction>outbound) %{DATA:network_transport} connection %{INT} for %{DATA:destination_address}:(%{IP:destination_ip}|%{CISCO_HOST:destination_host})/%{INT:destination_port}( \((%{IP:destination_nat_ip}|%{CISCO_HOST})/%{INT:destination_nat_port}\))?(\(%{CISCO_USER}\))?(\(%{DATA}\))? to %{DATA:source_address}:(%{IP:source_ip}|%{CISCO_HOST:source_host})/%{INT:source_port}( \((%{IP:source_nat_ip}|%{CISCO_HOST})/%{INT:source_nat_port}\))?(\(%{DATA}\))?( duration %{DATA:network_duration} bytes %{INT:network_bytes})?%{DATA}( \((%{CISCO_USER}|%{DATA:user_name})\))?'
           CISCO_302020_302021: '%{CISCO_ACTION:action_name}(?: %{CISCO_DIRECTION:network_direction})? %{DATA:network_transport} connection for faddr %{IP:source_ip}/%{INT:source_port}(\(%{DATA:user_group}\\%{DATA:user_name}\))? gaddr %{IP}/%{INT} laddr %{IP:destination_ip}/%{INT:destination_port}( \(%{DATA}\))?( type %{INT:icmp_type} code %{INT:icmp_code})?%{DATA}'
+          CISCO_302020_OUTBOUND: '%{CISCO_ACTION:action_name} (?P<network_direction>outbound) %{DATA:network_transport} connection for faddr %{IP:destination_ip}/%{INT:destination_port}(\(%{DATA:user_group}\\%{DATA:user_name}\))? gaddr %{IP}/%{INT} laddr %{IP:source_ip}/%{INT:source_port}( \(%{DATA}\))?( type %{INT:icmp_type} code %{INT:icmp_code})?%{DATA}'
           CISCO_304001: '%{IP:source_ip}(\(%{DATA}\))? Accessed URL %{IP:destination_ip}:%{GREEDYDATA:url_original}'
           CISCO_305011_305012: '%{CISCO_ACTION:action_name} %{CISCO_XLATE_TYPE} %{NOTSPACE:network_transport} translation from %{NOTSPACE:source_interface}( \[%{DATA}\])?:%{IP:source_ip}/%{INT:source_port}( \[%{CISCO_USER}\])? to %{NOTSPACE:destination_interface}:%{IP:destination_ip}/%{NUMBER:destination_port}( duration %{DURATION:network_duration})?'
-          CISCO_USER: '((LOCAL\\)?(%{HOSTNAME}\\)?%{USERNAME:user_name}(@%{HOSTNAME:log_host})?(, *%{NUMBER})?)'
+          CISCO_HOST: "[^\\s/()]+"
+          CISCO_USER: '((LOCAL\\)?(%{HOSTNAME}\\)?%{USERNAME:user_name}(@%{HOSTNAME:user_domain})?(, *%{NUMBER})?)'
           DURATION: "%{INT}:%{MINUTE}:%{SECOND}"
           CISCO_313001_313004_313008: "%{CISCO_ACTION:action_name} %{DATA:network_transport} type=%{INT:icmp_type}, code=%{INT:icmp_code} from %{IP:source_ip} on interface %{DATA:destination_address}( to %{IP:destination_ip})?"
-          CISCO_313005: '%{CISCO_REASON:action_name} for %{DATA:network_transport} error message: %{DATA:action_outcome_reason} src %{DATA:src_interface_name}:%{IP:source_ip}(\(%{DATA:user_group}\\%{DATA:user_name}\))? dst %{DATA:dst_interface_name}:%{IP:destination_ip}(\(%{DATA}\))? \(type %{INT:icmp_type}, code %{INT:icmp_code}\) on %{DATA} interface\.  Original IP payload: %{WORD} src %{IP}/%{INT}(\(%{DATA}\))? dst %{IP:orig_dst_ip}/%{INT}(\(%{DATA}\))?.'
+          CISCO_313005: '%{CISCO_REASON:action_name} for %{DATA:network_transport} error message: %{DATA:action_outcome_reason} src %{DATA:src_interface_name}:(%{IP:source_ip}|%{CISCO_HOST:source_host})(\(%{DATA:user_group}\\%{DATA:user_name}\))? dst %{DATA:dst_interface_name}:(%{IP:destination_ip}|%{CISCO_HOST:destination_host})(\((%{DATA:user_group}\\)?%{DATA:user_name}\))? \(type %{INT:icmp_type}, code %{INT:icmp_code}\) on %{DATA} interface\.  Original IP payload: %{WORD} src %{NOTSPACE}/%{INT}(\(%{DATA}\))? dst %{NOTSPACE}/%{INT}(\(%{DATA}\))?.'
           CISCO_402117: '%{DATA:network_transport}: Received a non-IPSec packet \(protocol= %{WORD}\) from %{IP:source_ip} to %{IP:destination_ip}'
-          CISCO_402119: '%{DATA:network_transport}: Received an %{WORD} packet \(SPI= %{DATA}, sequence number= %{DATA}\) from %{IP:source_ip} \(user= %{DATA:user_name}\) to %{IP:destination_ip} that failed anti-replay checking'
+          CISCO_402119: '%{DATA:network_transport}: Received an %{WORD} packet \(SPI= %{DATA}, sequence number= %{DATA}\) from (%{IP:source_ip}|%{NOTSPACE:source_host}) \(user= %{DATA:user_name}\) to %{IP:destination_ip} that failed anti-replay checking\.?'
           CISCO_419001: "%{CISCO_ACTION:action_name} %{DATA:network_transport} packet from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port}, reason: %{GREEDYDATA:action_outcome_reason}"
           CISCO_419002: "%{CISCO_REASON:action_name} from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port} with different initial sequence number"
           CISCO_500004: "%{CISCO_REASON:action_name} for protocol=%{DATA:network_transport}, from %{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port}"
-          CISCO_602303_602304: '%{DATA:network_transport}: An %{CISCO_DIRECTION:network_direction} %{GREEDYDATA} SA \(SPI= %{DATA}\) between %{IP:source_ip} and %{IP:destination_ip} \(user= %{DATA:user_name}\) has been %{CISCO_ACTION:action_name}'
-          CISCO_609001_609002: "%{CISCO_ACTION:action_name} local-host (%{DATA:src_interface_name})?:%{IP:source_ip}( duration %{DURATION:event_duration})?"
+          CISCO_602303_602304: '%{DATA:network_transport}: An %{CISCO_DIRECTION:network_direction} %{GREEDYDATA} SA \(SPI= %{DATA}\) between (%{IP:source_ip}|%{NOTSPACE:source_host}) and (%{IP:destination_ip}|%{NOTSPACE:destination_host}) \(user= %{DATA:user_name}\) has been %{DATA:action_name}\.?'
+          CISCO_609001_609002: "%{CISCO_ACTION:action_name} local-host (%{DATA:src_interface_name})?:(%{IP:source_ip}|%{NOTSPACE:source_host})( duration %{DURATION:event_duration})?"
           CISCO_611101: "User authentication %{DATA:action_name}: IP address: %{IP:source_ip}, Uname: %{DATA:user_name}"
           CISCO_611103: "User %{DATA:action_name}: Uname: %{DATA:user_name}"
-          CISCO_710001_710002_710003_710005_710006: "%{DATA:network_transport} (?:request|access) %{CISCO_ACTION:action_name} from %{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port}"
+          CISCO_710001_710002_710003_710005_710006: "%{DATA:network_transport} (?:request|access) %{CISCO_ACTION:action_name} from %{IP:source_ip}(/%{INT:source_port})? to %{DATA:destination_address}:%{IP:destination_ip}(/%{NOTSPACE:destination_port})?"
           CISCO_713172: 'Group = %{GREEDYDATA}, IP = %{IP:source_ip}, Automatic NAT Detection Status:\s+Remote end\s*%{DATA:is_remote_natted}\s*behind a NAT device\s+This\s+end\s*%{DATA}\s*behind a NAT device'
           CISCO_716039: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> Authentication: rejected, Session Type: %{DATA:session_type}\.'
-          CISCO_716058: Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> %{GREEDYDATA:action_name}\. Waiting to resume.
-          CISCO_716059: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> %{DATA:action_name} connection from IP <%{IP}>."
+          CISCO_716058: Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{GREEDYDATA:action_name}\. Waiting to resume.
+          CISCO_716059: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{DATA:action_name} connection from IP <%{IP}>."
           CISCO_722011: "Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> SVC Message: %{INT}/%{WORD:action_type}: %{GREEDYDATA:action_name}"
           CISCO_722012: "Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> SVC Message: %{INT}/%{WORD:action_type}: %{GREEDYDATA:action_name}"
           CISCO_722022_722023: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{WORD:network_protocol} %{GREEDYDATA:action_name} (with|without) compression"
-          CISCO_722028: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> Stale SVC %{GREEDYDATA:action_name}"
-          CISCO_722032_722034: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> New %{WORD:network_protocol} SVC %{GREEDYDATA:action_name}"
-          CISCO_722033: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> First %{WORD:network_protocol} SVC %{GREEDYDATA:action_name}"
-          CISCO_722037: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> SVC %{GREEDYDATA:action_name}: %{GREEDYDATA:action_outcome_reason}."
-          CISCO_722051: "Group <%{GREEDYDATA:user_group}> User <%{WORD:user_name}> IP <%{IP:source_ip}> IPv4 Address <%{IPV4:source_ip4}?> IPv6 address <%{IPV6:source_ip6}?> assigned to session"
+          CISCO_722028: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> Stale SVC %{GREEDYDATA:action_name}"
+          CISCO_722032_722034: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> New %{WORD:network_protocol} SVC %{GREEDYDATA:action_name}"
+          CISCO_722033: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> First %{WORD:network_protocol} SVC %{GREEDYDATA:action_name}"
+          CISCO_722037: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> SVC %{GREEDYDATA:action_name}: %{GREEDYDATA:action_outcome_reason}."
+          CISCO_722051: "Group <%{GREEDYDATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> IPv4 Address <%{IPV4:source_ip4}?> IPv6 address <%{IPV6:source_ip6}?> assigned to session"
           CISCO_722051_1: '\(%{DATA:action_name}\) WebVPN session for client user %{DATA:user_name}, IP %{IP:source_ip} has been created.'
-          CISCO_725001: '%{DATA:action_name} with (client|server) %{DATA:source_address}\:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|)?( for %{NOTSPACE} session|).'
+          CISCO_725001: '%{DATA:action_name} with (client|server) %{DATA:source_address}\:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|)?( for %{NOTSPACE} session|)\.?'
           CISCO_725002: "%{DATA:action_name} with (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|)?( for %{NOTSPACE} session|)"
-          CISCO_725003: "%{DATA:action_name} (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|) request to resume previous session"
+          CISCO_725003: "SSL (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|) %{GREEDYDATA:action_name}"
           CISCO_725006: "%{DATA:action_name} with (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|)"
           CISCO_725007: "%{DATA:action_name} with (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}?( to %{IP:destination_ip}/%{INT:destination_port}|) %{WORD:action_outcome_reason}.?"
-          CISCO_733100: '\[%{DATA:action_name}\] drop %{DATA} exceeded. Current burst rate is %{INT} per second, max configured rate is %{INT}; Current average rate is %{INT} per second, max configured rate is %{INT}; Cumulative total count is %{INT}'
-          CISCO_737016: "IPAA: %{GREEDYDATA:action_name} %{IP:source_ip}"
-          CISCO_750003: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:%{DATA:user_name} (%{DATA} )?Negotiation aborted due to ERROR: %{GREEDYDATA:action_outcome_reason}"
-          CISCO_750006: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:%{DATA:user_name} %{DATA}? Reason: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_733100: '\[ *%{DATA:action_name} *\] drop %{DATA} exceeded. Current burst rate is %{INT} per second, max configured rate is %{INT}; Current average rate is %{INT} per second, max configured rate is %{INT}; Cumulative total count is %{INT}'
+          CISCO_737016: "IPAA: (Session=%{NOTSPACE}, )?Freeing local pool (%{NOTSPACE} )?address %{IP:source_ip}"
+          CISCO_750003: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) (%{DATA} )?Negotiation aborted due to ERROR: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_750006: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) %{DATA}? Reason: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_113015: "AAA user authentication Rejected : reason = %{DATA:action_outcome_reason} : local database : user = %{DATA:user_name} : user IP = %{IP:source_ip}"
+          CISCO_113014: "(?P<action_outcome_reason>AAA authentication server not accessible) : server = +%{IP:destination_ip} : user = %{DATA:user_name}"
+          CISCO_109207: "UAUTH: Session=%{DATA}, User=%{DATA:user_name}, Assigned IP=%{IP:source_ip}, %{GREEDYDATA:action_outcome_reason}"
+          CISCO_109210: "UAUTH: Session=%{DATA}, User=%{DATA:user_name}, Assigned IP=%{IP:source_ip}, %{GREEDYDATA:action_outcome_reason}"
+          CISCO_315011: 'SSH session from %{IP:source_ip} on interface %{NOTSPACE:source_address} for user "%{DATA:user_name}" disconnected by SSH server, reason: "%{DATA:action_outcome_reason}" %{GREEDYDATA}'
+          CISCO_401004: "%{DATA:action_name}: %{IP:source_ip} ==> %{IP:destination_ip} on interface %{NOTSPACE:source_address}"
+          CISCO_605005: '%{DATA:action_name} from %{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{NOTSPACE:network_app} for user "%{DATA:user_name}"'
+          CISCO_611102: "User authentication %{DATA:action_name}: IP address: %{IP:source_ip}, Uname: %{DATA:user_name}"
+          CISCO_716002: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{DATA:action_name}: %{DATA:action_outcome_reason}\.'
+          CISCO_721016: '\(%{DATA}\) WebVPN session for client user %{DATA:user_name}, IPv[46] %{IP:source_ip} has been %{DATA:action_name}\.'
+          CISCO_721018: '\(%{DATA}\) WebVPN session for client user %{DATA:user_name}, IPv[46] %{IP:source_ip} has been %{DATA:action_name}\.'
+          CISCO_722055: "Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> Client Type: %{GREEDYDATA:client_type}"
+          CISCO_725004: "%{DATA:action_name} from SSL client %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port} for authentication"
+          CISCO_725016: "%{DATA:action_name} trust-point %{NOTSPACE} for client %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port}"
+          CISCO_750001: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) IKEv[12] %{GREEDYDATA:action_outcome_reason}"
+          CISCO_750002: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) IKEv[12] %{GREEDYDATA:action_outcome_reason}"
+          CISCO_750007: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) %{DATA}Reason: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_751002: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) IKEv[12] %{GREEDYDATA:action_outcome_reason}"
           CISCO_852001: "(?P<action_name>Received Lightweight to full proxy) event from application %{WORD:network_app} for %{DATA:network_transport} flow %{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port}"
+          CISCO_106017: "%{WORD:action_name} %{WORD:network_transport} due to %{DATA:action_outcome_reason} from %{IP:source_ip} to %{IP:destination_ip}"
+          CISCO_106103: 'access-list %{NOTSPACE:action_outcome_reason} %{NOTSPACE:action_name} %{DATA:network_transport} for user ''%{DATA:user_name}'' %{DATA:source_address}/(%{IP:source_ip}|%{DATA:source_host})\(%{INT:source_port}\) -> %{DATA:destination_address}/(%{IP:destination_ip}|%{DATA:destination_host})\(%{INT:destination_port}\) hit-cnt %{INT} %{DATA} \[%{DATA}, %{DATA}\]'
+          CISCO_109100: "(?P<action_outcome_reason>Received CoA update) from %{IP:source_ip} for user '?%{DATA:user_name}'?, with session ID%{GREEDYDATA}"
+          CISCO_110006_110007: "%{DATA:action_name}:%{IP:destination_ip}/%{IP} nh:%{DATA} ifcout:%{NOTSPACE:destination_address}%{GREEDYDATA}"
+          CISCO_111001: "(?P<action_name>Begin configuration): %{GREEDYDATA:action_outcome_reason}"
+          CISCO_111004: "(%{IP:source_ip}|%{WORD}) (?P<action_name>end configuration): %{GREEDYDATA:action_outcome_reason}"
+          CISCO_113008: "%{DATA:action_outcome_reason} : user = %{DATA:user_name}"
+          CISCO_113009: '%{DATA:action_outcome_reason} \(%{DATA:group_policy}\) for user = %{DATA:user_name}'
+          CISCO_113016: "AAA credentials rejected : reason = %{DATA:action_outcome_reason} : server = +%{IP:destination_ip} : user = %{DATA:user_name}( : user IP = %{IP:source_ip})?"
+          CISCO_113022_113023: "(?P<action_outcome_reason>AAA Marking %{NOTSPACE} server (%{IP:destination_ip}|%{NOTSPACE:destination_host}) in aaa-server group %{GREEDYDATA})"
+          CISCO_113034: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{DATA:action_outcome_reason}\.?'
+          CISCO_113042: "(?P<action_outcome_reason>Non-HTTP connection) from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port} %{WORD:action_name} by %{GREEDYDATA}"
+          CISCO_199015_199016_199018: " *(%{SYSLOGTIMESTAMP} %{NOTSPACE} )?%{DATA:process_name}(\\[%{INT:process_id}\\])?: *%{DATA:action_outcome_reason}(#012)?"
+          CISCO_199017: " *(?P<process_name>sudo): +%{NOTSPACE:user_name} : (TTY=%{DATA} ; )?PWD=%{DATA:working_directory} ; USER=%{DATA:target_user_name} ; COMMAND=%{DATA:command}(#012)?"
+          CISCO_201010: "%{DATA:action_outcome_reason} %{INT}/-?%{INT} for %{WORD} packet from %{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port} on interface %{NOTSPACE:source_address}"
+          CISCO_303002: "(?P<app_protocol>FTP) connection from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port}, user %{DATA:user_name} (?P<action_name>Stored|Retrieved) file %{GREEDYDATA:filename}"
+          CISCO_305009_305010: '%{WORD:action_name} static translation from %{DATA:source_address}(\(%{DATA}\))?:%{IP:source_ip} to %{DATA:destination_address}(\(%{DATA}\))?:%{IP:destination_ip}( duration %{NOTSPACE})?'
+          CISCO_313009: '%{WORD:action_name} (?P<action_outcome_reason>invalid (?P<network_transport>ICMP) code) %{INT:icmp_code}, for %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} \(%{IP:source_nat_ip}/%{INT:source_nat_port}\)(\(%{DATA}\))? to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port} \(%{IP:destination_nat_ip}/%{INT:destination_nat_port}\)(\(%{DATA}\))?, ICMP id %{INT}, ICMP type %{INT:icmp_type}'
+          CISCO_314001: "%{NOTSPACE:action_name} (?P<app_protocol>RTSP) %{WORD:network_transport} backconnection for %{DATA:source_address}:%{IP:source_ip}(/%{INT:source_port})? to %{DATA:destination_address}:%{IP:destination_ip}(/%{INT:destination_port})?"
+          CISCO_317077_317078: '(?P<action_name>(Added|Deleted) %{WORD} route) %{IP:destination_ip} %{IP} via %{IP} \[%{DATA}\] on \[%{DATA:destination_address}\]%{GREEDYDATA}'
+          CISCO_322004: '%{DATA:action_outcome_reason}\. %{WORD:action_name} protocol %{WORD:network_transport} packet from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port}'
+          CISCO_324303: "Server=<%{IP:destination_ip}:%{INT:destination_port}>, ID=<%{DATA}>: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_400011_400014_400015: "IDS:%{INT:rule_id} %{DATA:rule_name} from %{IP:source_ip} to %{IP:destination_ip} on interface %{NOTSPACE:source_address}"
+          CISCO_414003: '(?P<action_outcome_reason>TCP Syslog Server %{DATA}:%{IP:destination_ip}/%{INT:destination_port} not responding%{DATA})\.?'
+          CISCO_418001: '(?P<action_outcome_reason>Through-the-device packet to/from management-only network) is %{WORD:action_name}: %{WORD:network_transport} src %{DATA:source_address}:%{IP:source_ip}(/%{INT:source_port})? dst %{DATA:destination_address}:%{IP:destination_ip}(/%{INT:destination_port})?( \(type %{INT:icmp_type}, code %{INT:icmp_code}\))?'
+          CISCO_502103: "(?P<action_name>User priv level changed): Uname: %{DATA:user_name} From: %{INT:old_privilege_level} To: %{INT:new_privilege_level}"
+          CISCO_507002: "Moving connection from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port} to %{DATA} - %{DATA:action_outcome_reason} of %{INT} bytes exceeded%{GREEDYDATA}"
+          CISCO_602101: "(?P<action_outcome_reason>PMTU-D packet %{INT} bytes greater than effective mtu %{INT}), dest_addr=%{IP:destination_ip}, src_addr=%{IP:source_ip}, prot=%{WORD:network_transport}"
+          CISCO_602305: 'IPSEC: (?P<action_name>SA creation error), source (%{IP:source_ip}|%{NOTSPACE:source_host}), destination (%{IP:destination_ip}|%{DATA:destination_host}), reason %{DATA:action_outcome_reason}\.?'
+          CISCO_603108: "(?P<action_outcome_reason>Built %{WORD} Tunnel), tunnel_id = %{INT}, remote_peer_ip = %{IP:source_ip}, ppp_virtual_interface_id = %{INT}, *client_dynamic_ip = %{IP}, username = %{DATA:user_name}"
+          CISCO_603109: "(?P<action_outcome_reason>Teardown %{WORD} Tunnel), tunnel_id = %{INT}, remote_peer_ip = %{IP:source_ip}"
+          CISCO_604103: 'DHCP daemon interface %{DATA:source_address}: +(?P<action_outcome_reason>address granted) %{NOTSPACE:client_mac} \(%{IP:client_ip}\)'
+          CISCO_606001_606002_606003_606004: "(?P<action_outcome_reason>ASDM (logging )?session number %{INT} from %{IP:source_ip} %{WORD})"
+          CISCO_607002: "SIP Parameter: Received (?P<app_protocol>SIP) %{DATA:action_outcome_reason} from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port};%{GREEDYDATA}"
+          CISCO_711004: '(?P<action_outcome_reason>Task ran for %{INT:event_duration} msec), Process = %{DATA:process_name}, PC = %{DATA:instruction_pointer}, Call stack =\s*%{GREEDYDATA:call_stack}'
+          CISCO_713048_713255_713257_713904: '(Group = (%{IP}|%{DATA:user_group}), )?(Username = (Unknown|%{DATA:user_name}), )?(IP = %{IP:source_ip}, )?%{DATA:action_outcome_reason}\.?'
+          CISCO_713259: '(Group = (%{IP}|%{DATA:user_group}), )?(Username = (Unknown|%{DATA:user_name}), )?(IP = %{IP:source_ip}, )?(?P<action_name>Session is being torn down)\. Reason: %{GREEDYDATA:action_outcome_reason}'
+          CISCO_713903: '(Group = (%{IP}|%{DATA:user_group}), )?(Username = (Unknown|%{DATA:user_name}), )?(IP = %{IP:source_ip}, )?(?P<action_outcome_reason>IKE Receiver: %{DATA} from %{IP:source_ip}:%{INT:source_port})|(Group = (%{IP}|%{DATA:user_group}), )?(Username = (Unknown|%{DATA:user_name}), )?(IP = %{IP:source_ip}, )?%{DATA:action_outcome_reason}\.?'
+          CISCO_716615_716616: "%{DATA:action_outcome_reason}: %{NOTSPACE}"
+          CISCO_717009: '(?P<action_outcome_reason>Certificate validation failed)\. (%{DATA:validation_error}\. *)?serial number: %{DATA:serial_number}, subject name: *%{DATA:certificate_subject}\.?'
+          CISCO_717022: '(?P<action_outcome_reason>Certificate was successfully validated)\. serial number: %{DATA:serial_number}, subject name: *%{DATA:certificate_subject}\.?'
+          CISCO_717029: '(?P<action_outcome_reason>Identified client certificate within certificate chain)\. serial number: %{DATA:serial_number}, subject name: *%{DATA:certificate_subject}\.?'
+          CISCO_717054_717055: '(?P<action_outcome_reason>The <%{DATA}> certificate in the trustpoint <%{DATA}> (has expired|is due to expire in <%{INT}> days))\. Expiration <%{DATA}> Subject Name <%{DATA:server_certificate_subject}> Issuer Name <%{DATA:server_certificate_issuer}> Serial Number <%{DATA:server_serial_number}>'
+          CISCO_722003: 'IP <%{IP:source_ip}> %{DATA:action_outcome_reason}\.?'
+          CISCO_722010: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> SVC Message: %{INT}/%{WORD}: %{DATA:action_outcome_reason}\.?'
+          CISCO_722029: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> (?P<action_name>SVC Session Termination): %{DATA:action_outcome_reason}\.?'
+          CISCO_722030: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> (?P<action_name>SVC Session Termination): In: %{INT:client_to_server_bytes} \(%{DATA}\) bytes, %{INT:client_to_server_packets} \(%{DATA}\) packets, %{INT} drops\.?'
+          CISCO_722031: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> (?P<action_name>SVC Session Termination): Out: %{INT:server_to_client_bytes} \(%{DATA}\) bytes, %{INT:server_to_client_packets} \(%{DATA}\) packets, %{INT} drops\.?'
+          CISCO_722035_722036: 'Group <%{DATA:user_group}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{DATA:action_outcome_reason}\.?'
+          CISCO_722041: "TunnelGroup <%{DATA:user_group}> GroupPolicy <%{DATA:group_policy}> User <%{DATA:user_name}> IP <%{IP:source_ip}> %{GREEDYDATA:action_outcome_reason}"
+          CISCO_725005: "SSL (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to (%{IP:destination_ip}|%{DATA:destination_host})/%{INT:destination_port} %{GREEDYDATA:action_outcome_reason}"
+          CISCO_725008: 'SSL (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}( to %{IP:destination_ip}/%{INT:destination_port})? %{DATA:action_outcome_reason}\.?'
+          CISCO_725012: '(?P<action_outcome_reason>Device chooses cipher) *:? *%{NOTSPACE:tls_cipher} for the SSL session with (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port}( to %{IP:destination_ip}/%{INT:destination_port})?\.?'
+          CISCO_725017: '(?P<action_outcome_reason>No certificates received during the handshake) with (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to (%{IP:destination_ip}|%{DATA:destination_host})/%{INT:destination_port}( for %{NOTSPACE} session)?\.?'
+          CISCO_725021_725022: '%{DATA:action_outcome_reason}\. Connection info: %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to %{IP:destination_ip}/%{INT:destination_port}'
+          CISCO_725024: "(?P<action_outcome_reason>Purge cleanup timer start) for SSL (client|server) %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} to (%{IP:destination_ip}|%{DATA:destination_host})/%{INT:destination_port}%{GREEDYDATA}"
+          CISCO_725026: '(?P<action_name>Terminating SSL unauthenticated connection) from %{IP:source_ip}:%{INT:source_port} to %{IP:destination_ip}:%{INT:destination_port}\. *Reason: %{GREEDYDATA:action_outcome_reason}'
+          CISCO_734001: "DAP: User %{DATA:user_name}, Addr %{IP:source_ip}, Connection %{DATA}: (?P<action_outcome_reason>The following DAP records were selected for this connection): %{GREEDYDATA:rule_name}"
+          CISCO_734003: "DAP: User %{DATA:user_name}, Addr %{IP:source_ip}: %{GREEDYDATA:action_outcome_reason}"
+          CISCO_737001_737003_737006_737034_737035: 'IPAA: (Session=%{NOTSPACE}, )?%{DATA:action_outcome_reason}\.?'
+          CISCO_737010_737014_737026_737029_737031_737033_737038: 'IPAA: (Session=%{NOTSPACE}, )?(?P<action_outcome_reason>%{DATA}%{IP:source_ip}%{DATA})\.?'
+          CISCO_737200_737201_737400_737401: "(VPNFIP|POOLIP): Pool=%{DATA}, (?P<action_outcome_reason>%{DATA}%{IP:source_ip}%{GREEDYDATA})"
+          CISCO_737404: 'POOLIP: Pool=%{DATA}, (WARN: )?%{DATA:action_outcome_reason}\.?'
+          CISCO_746012_746013: 'user-identity: (?P<action_outcome_reason>(Add|Delete) IP-User mapping) %{IP:source_ip} - (LOCAL\\|%{DATA:user_group}\\)?%{DATA:user_name}( (Succeeded|Failed)%{DATA})?'
+          CISCO_746016: "user-identity: (?P<action_outcome_reason>DNS lookup for %{NOTSPACE:dns_question} failed, reason: *%{GREEDYDATA})"
+          CISCO_750014: 'Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) IKEv[12] (?P<action_name>Session Aborted)\. Reason: %{GREEDYDATA:action_outcome_reason}'
+          CISCO_751022: "Local:(%{IP:source_ip}|%{DATA:source_host}):%{INT:source_port} Remote:(%{IP:destination_ip}|%{DATA:destination_host}):%{INT:destination_port} Username:(Unknown|%{DATA:user_name}) IKEv[12] %{GREEDYDATA:action_outcome_reason}"
+          CISCO_805001: '(?P<action_name>Offloaded) %{WORD:network_transport} Flow for connection %{INT} from %{DATA:source_address}:%{IP:source_ip}/%{INT:source_port} \(%{IP:source_nat_ip}/%{INT:source_nat_port}\) to %{DATA:destination_address}:%{IP:destination_ip}/%{INT:destination_port} \(%{IP:destination_nat_ip}/%{INT:destination_nat_port}\)'
+          CISCO_EVENT_REASON: "%{DATA:action_outcome_reason} *[.:]?"
 
   - name: parse_kv2
     filter: '{{pre_parsing.pre_message.message_number_grok in ["430001","430002","430003","430004","430005"]}}'
@@ -198,7 +444,7 @@ pipeline:
 
   - name: set_common_fields
   - name: set_ecs_fields
-    filter: '{{pre_parsing.pre_message.message_number_grok in ["106001","110003", "106006", "106007", "106010", "106012", "106014", "106015", "106021", "106023", "106100", "109201", "110002", "111007", "111008", "111009", "111010", "113004", "113005", "113012", "113019", "113039", "199019", "302013", "302014", "302015", "302016", "302020", "302021", "304001", "305011", "313001", "313004", "313005", "313008", "305012", "402117", "402119", "419001", "419002", "500004", "602303", "602304", "609001", "609002", "611101", "611103", "710001", "710002", "710003", "710005", "710006", "716039", "716058", "713172", "716059", "722011", "722012", "722022", "722023", "722028", "722032", "722033", "722034", "722037", "722051", "725001", "733100", "725002", "725003", "725006", "725007", "737016", "750003", "750006", "852001"]}}'
+    filter: '{{pre_parsing.pre_message.message_number_grok in ["106001", "106006", "106007", "106010", "106012", "106014", "106015", "106017", "106021", "106023", "106100", "106103", "109100", "109201", "109207", "109210", "110002", "110003", "110006", "110007", "111001", "111004", "111007", "111008", "111009", "111010", "113004", "113005", "113008", "113009", "113012", "113014", "113015", "113016", "113019", "113022", "113023", "113028", "113034", "113039", "113042", "199015", "199016", "199017", "199018", "199019", "199025", "201008", "201010", "302010", "302013", "302014", "302015", "302016", "302020", "302021", "303002", "304001", "305009", "305010", "305011", "305012", "308001", "313001", "313004", "313005", "313008", "313009", "314001", "315011", "317077", "317078", "322004", "324303", "400011", "400014", "400015", "401004", "402117", "402119", "403503", "414003", "414007", "418001", "419001", "419002", "444303", "444306", "500004", "502103", "507002", "602101", "602303", "602304", "602305", "603108", "603109", "604103", "605005", "606001", "606002", "606003", "606004", "607002", "609001", "609002", "611101", "611102", "611103", "710001", "710002", "710003", "710005", "710006", "711004", "713048", "713172", "713255", "713257", "713259", "713903", "713904", "716002", "716039", "716058", "716059", "716615", "716616", "717009", "717022", "717025", "717027", "717028", "717029", "717030", "717054", "717055", "717058", "721016", "721018", "722003", "722010", "722011", "722012", "722022", "722023", "722028", "722029", "722030", "722031", "722032", "722033", "722034", "722035", "722036", "722037", "722041", "722051", "722055", "725001", "725002", "725003", "725004", "725005", "725006", "725007", "725008", "725010", "725011", "725012", "725014", "725016", "725017", "725021", "725022", "725024", "725026", "733100", "734001", "734003", "735010", "735013", "735014", "737001", "737003", "737006", "737010", "737014", "737016", "737026", "737029", "737031", "737033", "737034", "737035", "737038", "737200", "737201", "737400", "737401", "737404", "746012", "746013", "746016", "750001", "750002", "750003", "750006", "750007", "750014", "751002", "751022", "752003", "752011", "752012", "752015", "752016", "771002", "805001", "852001"]}}'
   - name: set_ecs_fields_from_kv
     filter: '{{pre_parsing.pre_message.message_number_grok in ["430001","430002","430003","430004","430005"]}}'
   - name: set_ecs_fields_from_condition
@@ -217,7 +463,7 @@ stages:
   set_ecs_fields:
     actions:
       - set:
-          "@timestamp": "{{pre_parsing.pre_message.timestamp}}"
+          "@timestamp": "{{parsed_date.date}}"
 
           cisco.ftd.icmp_code: "{{parsed_event.message.icmp_code}}"
           cisco.ftd.icmp_type: "{{parsed_event.message.icmp_type}}"
@@ -240,7 +486,7 @@ stages:
           event.reason: "{{parsed_event.message.block_reason or parsed_event.message.action_outcome_reason}}"
           cisco.ftd.event.duration: "{{parsed_event.message.event_duration}}"
           file.name: "{{parsed_event.message.filename}}"
-          host.name: "{{parsed_event.message.client_system_name or parsed_event.message.log_host}}"
+          host.name: "{{parsed_event.message.client_system_name}}"
           http.request.bytes: "{{parsed_event.message.source_bytes}}"
           http.request.method: "{{parsed_event.message.http_method or parsed_event.message.http_action}}"
           http.request.mime_type: "{{parsed_event.message.media_type}}"
@@ -258,7 +504,8 @@ stages:
           process.name: "{{parsed_event.message.process_name}}"
           process.command_line: "{{parsed_event.message.command}}"
           rule.category: "{{parsed_event.message.category}}"
-          rule.name: "{{parsed_event.message.rule_name or parsed_event.message.last_rule}}"
+          rule.id: "{{parsed_event.message.rule_id}}"
+          rule.name: "{{parsed_event.message.rule_name or parsed_event.message.last_rule or parsed_event.message.group_policy}}"
           rule.ruleset: "{{parsed_event.message.ruleset_name}}"
           source.bytes: "{{parsed_event.message.client_to_server_bytes}}"
           source.domain: "{{parsed_event.message.source_host}}"
@@ -279,12 +526,42 @@ stages:
           url.original: "{{parsed_event.message.uri}}"
           url.path: "{{parsed_event.message.requested_path}}"
           url.scheme: "{{parsed_event.message.uri_scheme}}"
-          user.domain: "{{parsed_event.message.user_group}}"
+          user.domain: "{{parsed_event.message.user_group or parsed_event.message.user_domain}}"
           user.name: "{{parsed_event.message.user_name}}"
+          user.target.name: "{{parsed_event.message.target_user_name}}"
+          cisco.client_type: "{{parsed_event.message.client_type}}"
+          cisco.privilege_level.new: "{{parsed_event.message.new_privilege_level}}"
+          cisco.privilege_level.old: "{{parsed_event.message.old_privilege_level}}"
+          cisco.process.instruction_pointer: "{{parsed_event.message.instruction_pointer}}"
+          client.ip: "{{parsed_event.message.client_ip}}"
+          destination.packets: "{{parsed_event.message.server_to_client_packets}}"
+          dns.question.name: "{{parsed_event.message.dns_question}}"
+          network.protocol: "{{parsed_event.message.app_protocol | lower}}"
+          process.working_directory: "{{parsed_event.message.working_directory}}"
+          source.packets: "{{parsed_event.message.client_to_server_packets}}"
+          tls.cipher: "{{parsed_event.message.tls_cipher}}"
+          tls.client.x509.serial_number: "{{parsed_event.message.serial_number}}"
+          tls.client.x509.subject.distinguished_name: "{{parsed_event.message.certificate_subject}}"
+          tls.server.x509.issuer.distinguished_name: "{{parsed_event.message.server_certificate_issuer}}"
+          tls.server.x509.serial_number: "{{parsed_event.message.server_serial_number}}"
+          tls.server.x509.subject.distinguished_name: "{{parsed_event.message.server_certificate_subject}}"
+
+      - set:
+          cisco.process.call_stack: "{{parsed_event.message.call_stack}}"
+        filter: "{{parsed_event.message.call_stack | default('', true) | length > 0}}"
+
+      # The client identifier is the MAC address, sometimes prefixed with the hardware type (01)
+      - set:
+          client.mac: "{%- set mac = (parsed_event.message.client_mac | replace('.', '') | upper)[-12:] -%}{{ mac[0:2] }}-{{ mac[2:4] }}-{{ mac[4:6] }}-{{ mac[6:8] }}-{{ mac[8:10] }}-{{ mac[10:12] }}"
+        filter: "{{parsed_event.message.client_mac | default('', true) | replace('.', '') | length in [12, 14]}}"
 
       - set:
           action.name: "{{parsed_event.message.action_name|lower }}"
         filter: '{{parsed_event.message.get("action_name") != None}}'
+
+      - set:
+          action.name: "freeing local pool address"
+        filter: '{{pre_parsing.pre_message.message_number_grok == "737016"}}'
 
   set_ecs_fields_without_productname:
     actions:
@@ -328,7 +605,28 @@ stages:
   set_ecs_fields_from_kv:
     actions:
       - set:
-          "@timestamp": "{{pre_parsing.pre_message.timestamp}}"
+          source.nat.ip: "{{parse_kv2.parse_kv2_field.NAT_InitiatorIP}}"
+          source.nat.port: "{{parse_kv2.parse_kv2_field.NAT_InitiatorPort}}"
+          destination.nat.ip: "{{parse_kv2.parse_kv2_field.NAT_ResponderIP}}"
+          destination.nat.port: "{{parse_kv2.parse_kv2_field.NAT_ResponderPort}}"
+          observer.ingress.interface.name: "{{parse_kv2.parse_kv2_field.IngressInterface}}"
+          observer.egress.interface.name: "{{parse_kv2.parse_kv2_field.EgressInterface}}"
+          observer.ingress.zone: "{{parse_kv2.parse_kv2_field.IngressZone}}"
+          observer.egress.zone: "{{parse_kv2.parse_kv2_field.EgressZone}}"
+          cisco.ftd.egress_vrf: "{{parse_kv2.parse_kv2_field.EgressVRF}}"
+          cisco.ftd.icmp_code: "{{parse_kv2.parse_kv2_field.ICMPCode}}"
+          cisco.ftd.icmp_type: "{{parse_kv2.parse_kv2_field.ICMPType}}"
+          cisco.ftd.ingress_vrf: "{{parse_kv2.parse_kv2_field.IngressVRF}}"
+          cisco.ftd.nap_policy: "{{parse_kv2.parse_kv2_field.NAPPolicy}}"
+          cisco.ftd.prefilter_policy: "{{parse_kv2.parse_kv2_field['Prefilter Policy']}}"
+          cisco.ftd.referenced_host: "{{parse_kv2.parse_kv2_field.ReferencedHost}}"
+          event.start: "{{parse_kv2.parse_kv2_field.FirstPacketSecond}}"
+      # ConnectionDuration is in seconds, event.duration in nanoseconds
+      - set:
+          event.duration: "{{(parse_kv2.parse_kv2_field.ConnectionDuration | int) * 1000000000}}"
+        filter: "{{parse_kv2.parse_kv2_field.ConnectionDuration | default(-1, true) | int(-1) >= 0}}"
+      - set:
+          "@timestamp": "{{parsed_date.date}}"
           action.name: "{{parse_kv2.parse_kv2_field.action_name}}"
           cisco.ftd.file_sandbox_status: "{{parse_kv2.parse_kv2_field.FileSandboxStatus}}"
           cisco.ftd.file_storage_status: "{{parse_kv2.parse_kv2_field.FileStorageStatus}}"
@@ -409,7 +707,8 @@ stages:
       - set:
           event.action: "connection-error"
           event.category: ["network"]
-          event.type: ["connection", "error"]
+          event.type: ["connection"]
+          event.outcome: "failure"
         filter: '{{pre_parsing.pre_message.message_number_grok == "750003"}}'
       - set:
           event.category: ["network"]
@@ -430,12 +729,12 @@ stages:
           event.category: ["authentication"]
           event.type: ["start"]
           event.outcome: "success"
-        filter: '{{pre_parsing.pre_message.message_number_grok in ["113004", "113012"]}}'
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["113004", "113008", "113012", "605005"]}}'
       - set:
           event.category: ["authentication"]
           event.type: ["start"]
           event.outcome: "failure"
-        filter: '{{pre_parsing.pre_message.message_number_grok in ["113005", "716039"]}}'
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["113005", "113015", "113016", "308001", "611102", "716039"]}}'
       - set:
           event.category: ["authentication"]
           event.type: ["info"]
@@ -449,15 +748,15 @@ stages:
       - set:
           event.category: ["session"]
           event.type: ["end"]
-        filter: '{{pre_parsing.pre_message.message_number_grok in ["113019"]}}'
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["113019", "403503", "603109", "606002", "606004", "716002", "721018", "722029", "722030", "722031"]}}'
       - set:
           event.category: ["session"]
           event.type: ["start"]
-        filter: '{{pre_parsing.pre_message.message_number_grok in ["113039"]}}'
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["113039", "603108", "606001", "606003", "721016"]}}'
       - set:
           event.category: ["iam"]
           event.type: ["user"]
-        filter: '{{pre_parsing.pre_message.message_number_grok in ["109201"]}}'
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["109201", "109207", "109210"]}}'
       - set:
           network.transport: "{{parsed_event.message.network_transport|lower }}"
         filter: '{{parsed_event.message.get("network_transport") != None}}'
@@ -468,3 +767,76 @@ stages:
           "NGIPS": "Secure IPS"
         mapping:
           pre_parsing.pre_message.product: observer.product
+      - set:
+          event.category: ["network"]
+          event.type: ["denied"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["106017", "113042", "201008", "201010", "313009", "322004", "418001"]}}'
+      - set:
+          event.category: ["iam"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["109100", "113009", "113028", "113034", "746012", "746013", "746016"]}}'
+      - set:
+          event.category: ["iam"]
+          event.type: ["change"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["502103"]}}'
+      - set:
+          event.category: ["configuration"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["111001", "111004"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["110006", "110007", "113022", "113023", "302010", "305009", "305010", "314001", "317077", "317078", "324303", "507002", "602101", "604103", "607002", "716615", "716616", "717022", "717025", "717028", "717029", "717030", "717054", "717055", "717058", "725005", "725008", "725010", "725011", "725012", "725014", "725017", "725021", "725022", "725024", "725026", "737001", "737003", "737006", "737010", "737014", "737026", "737029", "737031", "737033", "737034", "737035", "737038", "737200", "737201", "737400", "737401", "737404", "805001"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["info"]
+          event.outcome: "failure"
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["717009", "717027"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["access"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["303002"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["connection"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["713048", "713255", "713903", "713904", "752003", "752011"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["connection"]
+          event.outcome: "success"
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["752016"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["connection"]
+          event.outcome: "failure"
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["602305", "713257", "751022", "752012", "752015"]}}'
+      - set:
+          event.category: ["network"]
+          event.type: ["connection", "end"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["713259", "750014"]}}'
+      - set:
+          event.category: ["host"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok == "199017"}}'
+      - set:
+          event.category: ["process"]
+          event.type: ["start"]
+        filter: "{{pre_parsing.pre_message.message_number_grok == '199017' and parsed_event.message.command | default('', true) | length > 0}}"
+      - set:
+          event.category: ["host"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["199015", "199016", "199018", "199025", "414003", "414007", "444303", "444306", "711004", "735010", "735013", "735014", "771002"]}}'
+      - set:
+          event.category: ["intrusion_detection"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["400011", "400014", "400015"]}}'
+      - set:
+          event.category: ["session"]
+          event.type: ["info"]
+        filter: '{{pre_parsing.pre_message.message_number_grok in ["722003", "722010", "722035", "722036", "722041", "734001", "734003"]}}'
+      - set:
+          event.type: ["denied"]
+        filter: '{{pre_parsing.pre_message.message_number_grok == "106103" and parsed_event.message.action_name == "denied"}}'
+      - set:
+          event.type: ["allowed"]
+        filter: '{{pre_parsing.pre_message.message_number_grok == "106103" and parsed_event.message.action_name != "denied"}}'

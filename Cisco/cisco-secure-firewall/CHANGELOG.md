@@ -7,6 +7,114 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- Support 144 new messages:
+  - access: 106017, 106103, 113042, 201008, 201010, 313009, 322004, 401004 and 418001
+  - authentication and users: 109100, 109207, 109210, 113008, 113009, 113014 to 113016, 113022, 113023, 113028, 113034, 308001, 315011, 324303, 502103, 605005, 606001 to 606004, 611102, 746012, 746013 and 746016
+  - configuration: 111001 and 111004
+  - connections, NAT and routing: 110006, 110007, 303002, 305009, 305010, 314001, 317077, 317078, 507002, 602101, 607002 and 805001
+  - IPsec: 602305, 713048, 713255, 713257, 713259, 713903, 713904, 750001, 750002, 750007, 750014, 751002, 751022, 752003, 752011, 752012, 752015 and 752016
+  - certificates and SSL: 717009, 717022, 717025, 717027 to 717030, 717054, 717055, 717058, 725004, 725005, 725008, 725010 to 725012, 725014, 725016, 725017, 725021, 725022, 725024 and 725026
+  - system: 199015 to 199018, 199025, 302010, 414003, 414007, 444303, 444306, 604103, 711004, 735010, 735013, 735014 and 771002
+  - intrusion detection: 400011, 400014 and 400015
+  - VPN sessions: 403503, 603108, 603109, 716002, 716615, 716616, 721016, 721018, 722003, 722010, 722029 to 722031, 722035, 722036, 722041, 722055, 734001, 734003, 737001, 737003, 737006, 737010, 737014, 737026, 737029, 737031, 737033 to 737035, 737038, 737200, 737201, 737400, 737401 and 737404
+- Support events whose Cisco header is in the syslog app name (`log.syslog.appname`) instead of the message
+- Support headers with a message class, even empty (e.g., `%FTD-session-6-302014`, `%FTD--4-733100`)
+- Add smart descriptions for sessions, `sudo` commands, privilege changes, intrusion signatures, file transfers, routes, DHCP leases and connections between named hosts
+- Add fixtures for the new messages and for new variants of messages 106023, 106100, 110002, 111007, 113004, 113019, 113039, 302013 to 302016, 313005, 402119, 430002, 602303, 602304, 609001, 710006, 722051, 725001 and 733100
+- Parse new ECS fields:
+  - `client.ip`: map from the address granted in message 604103
+  - `client.mac`: map from the client identifier of message 604103
+  - `event.duration`: map from raw field `ConnectionDuration`, converted to nanoseconds
+  - `event.start`: map from raw field `FirstPacketSecond`
+  - `observer.egress.zone`: map from raw field `EgressZone`
+  - `observer.ingress.zone`: map from raw field `IngressZone`
+  - `process.working_directory`: map from the `PWD` value of `sudo` commands in message 199017
+  - `rule.id`: map from the signature ID of messages 400011, 400014 and 400015
+  - `tls.cipher`: map from the cipher chosen in message 725012
+  - `tls.server.x509.issuer.distinguished_name`: map from the `Issuer Name` value of messages 717054 and 717055
+  - `tls.server.x509.serial_number`: map from the `Serial Number` value of messages 717054 and 717055
+  - `tls.server.x509.subject.distinguished_name`: map from the `Subject Name` value of messages 717054 and 717055
+  - `user.target.name`: map from the `USER` value of `sudo` commands in message 199017
+- Parse new custom fields:
+  - `cisco.ftd.egress_vrf`: map from raw field `EgressVRF`
+  - `cisco.ftd.ingress_vrf`: map from raw field `IngressVRF`
+  - `cisco.ftd.nap_policy`: map from raw field `NAPPolicy`
+  - `cisco.ftd.prefilter_policy`: map from raw field `Prefilter Policy`
+  - `cisco.ftd.referenced_host`: map from raw field `ReferencedHost`
+  - `cisco.privilege_level.new`: map from the `To` value of message 502103
+  - `cisco.privilege_level.old`: map from the `From` value of message 502103
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `action.name`: map from the action of the new messages
+  - `destination.bytes`: map from the `Out` bytes of message 722031
+  - `destination.domain`: map from the destination or peer when it is a host name in messages 106023, 106100, 106103, 113022, 113023, 302013 to 302016, 313005, 602303 to 602305, 725005, 725017, 725024 and in the new IKEv2 messages
+  - `destination.ip`: map from the destination, server or peer address of the new messages
+  - `destination.nat.ip`: map from raw field `NAT_ResponderIP`, and from messages 313009 and 805001
+  - `destination.nat.port`: map from raw field `NAT_ResponderPort`, and from messages 313009 and 805001
+  - `destination.packets`: map from the `Out` packets of message 722031
+  - `destination.port`: map from the destination port of the new messages and of message 110003
+  - `dns.question.name`: map from the host name of message 746016
+  - `event.category`: set according to the topic of the new messages (`authentication`, `configuration`, `host`, `iam`, `intrusion_detection`, `network`, `process` or `session`)
+  - `event.outcome`: set to `success` for messages 113008, 605005 and 752016, and to `failure` for messages 113015, 113016, 308001, 602305, 611102, 713257, 717009, 717027, 750003, 751022, 752012 and 752015
+  - `event.reason`: map from the text of the new messages
+  - `event.type`: set according to the new messages
+  - `file.name`: map from the file of message 303002
+  - `network.application`: map from the service of message 605005
+  - `network.protocol`: map from messages 303002, 314001 and 607002
+  - `network.transport`: map from the protocol of the new messages
+  - `observer.egress.interface.name`: map from raw field `EgressInterface`, and from the new messages and message 110003
+  - `observer.ingress.interface.name`: map from raw field `IngressInterface`, and from the new messages and message 110003
+  - `process.command_line`: map from the `COMMAND` value of `sudo` commands in message 199017
+  - `process.name`: map from messages 199015 to 199018 and 711004
+  - `process.pid`: map from messages 199015 to 199018
+  - `rule.name`: map from the signature of messages 400011, 400014 and 400015, from the DAP records of message 734001 and from the group policy of messages 113009 and 722041
+  - `source.bytes`: map from the `In` bytes of message 722030
+  - `source.domain`: map from the source or peer when it is a host name in messages 106023, 106100, 106103, 302013 to 302016, 313005, 402119, 602303 to 602305, 609001, 609002 and in the new IKEv2 messages
+  - `source.ip`: map from the source, client or user address of the new messages
+  - `source.nat.ip`: map from raw field `NAT_InitiatorIP`, and from messages 313009 and 805001
+  - `source.nat.port`: map from raw field `NAT_InitiatorPort`, and from messages 313009 and 805001
+  - `source.packets`: map from the `In` packets of message 722030
+  - `source.port`: map from the source port of the new messages and of message 110003
+  - `tls.client.x509.serial_number`: map from messages 717009, 717022 and 717029
+  - `tls.client.x509.subject.distinguished_name`: map from messages 717009, 717022 and 717029
+  - `user.domain`: map from the `Group` value of the new messages, from the destination user of message 313005 and from the email domain of the user in messages 302013 to 302016, 305011 and 305012
+  - `user.name`: map from the user of the new messages and from the destination user of message 313005
+- Extend parsing of existing custom fields:
+  - `cisco.client_type`: map from message 722055
+  - `cisco.ftd.event.duration`: map from message 711004
+  - `cisco.ftd.icmp_code`: map from raw field `ICMPCode`, and from messages 313009 and 418001
+  - `cisco.ftd.icmp_type`: map from raw field `ICMPType`, and from messages 313009 and 418001
+  - `cisco.process.call_stack`: map from message 711004
+  - `cisco.process.instruction_pointer`: map from message 711004
+
+### Fixed
+
+- Support any username (e.g., an email address or a certificate DN) in messages 113019, 113039, 716058, 716059, 722028, 722032 to 722034, 722037 and 722051
+- Support messages 402119, 602303, 602304 and 725001 with or without a final period, message 710006 without ports, message 110003 with any port, message 111007 from the console and message 113004 for accounting
+- Fix existing ECS fields:
+  - `@timestamp`: map from the header date when it includes the year
+  - `action.name`: map from the action of message 725003 instead of `ssl`, exclude the session ID and the pool name in message 737016, and exclude the leading space in message 733100
+  - `destination.ip`: swap with the source for outbound connections in messages 302013, 302015 and 302020
+  - `destination.nat.ip`: swap with the source for outbound connections in messages 302013 and 302015
+  - `destination.nat.port`: swap with the source for outbound connections in messages 302013 and 302015
+  - `destination.port`: swap with the source for outbound connections in messages 302013, 302015 and 302020
+  - `event.type`: remove `error` for message 750003, not allowed by ECS with the `network` category
+  - `host.hostname`: exclude the header date
+  - `host.name`: exclude the header date, and stop setting it from the email domain of the user in messages 302013 to 302016, 305011 and 305012
+  - `observer.egress.interface.name`: swap with the ingress interface for outbound connections in messages 302013 and 302015
+  - `observer.ingress.interface.name`: swap with the egress interface for outbound connections in messages 302013 and 302015
+  - `source.ip`: swap with the destination for outbound connections in messages 302013, 302015 and 302020
+  - `source.nat.ip`: swap with the destination for outbound connections in messages 302013 and 302015
+  - `source.nat.port`: swap with the destination for outbound connections in messages 302013 and 302015
+  - `source.port`: swap with the destination for outbound connections in messages 302013, 302015 and 302020
+  - `user.name`: exclude the email domain in messages 302013 to 302016, and ignore `Unknown` in messages 750003 and 750006
+
 ## [1.0.20] - 2026-12-30
 
 ### Added
