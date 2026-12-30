@@ -14,7 +14,19 @@ pipeline:
         output_field: message
         pattern: "%{IP:source_ip}|%{IP:source_ip}:%{NUMBER:source_port}"
 
+  - name: parse_server_ip
+    filter: "{{parsed_event.message.httpRequest.serverIp != null}}"
+    external:
+      name: grok.match
+      properties:
+        raise_errors: false
+        input_field: "{{parsed_event.message.httpRequest.serverIp}}"
+        output_field: message
+        pattern: "%{IP:destination_ip}|%{IP:destination_ip}:%{NUMBER:destination_port}"
+
   - name: set_ecs_fields
+  - name: set_security_policy_fields
+  - name: set_custom_fields
 
 stages:
   set_ecs_fields:
@@ -23,8 +35,18 @@ stages:
           cloud.provider: "Google Cloud"
           cloud.service.name: "Load Balancing"
 
+          event.kind: "event"
           event.category: ["web"]
           event.type: ["access"]
+
+          observer.vendor: "Google"
+          observer.product: "Cloud Load Balancing"
+
+      # Only application load balancers log HTTP requests
+      - set:
+          event.dataset: "http_requests"
+          observer.type: "proxy"
+        filter: "{{parsed_event.message.httpRequest != null}}"
 
       - set:
           "@timestamp": "{{parsed_event.message.timestamp | to_rfc3339}}"
@@ -36,17 +58,62 @@ stages:
           http.response.status_code: "{{parsed_event.message.httpRequest.status}}"
           user_agent.original: "{{parsed_event.message.httpRequest.userAgent}}"
           rule.name: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.name}}"
+          rule.ruleset: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.name}}"
           event.action: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.configuredAction}}"
-          source.geo.region_iso_code: "{{parsed_event.message.jsonPayload.SecurityPolicyRequestData.remoteIpInfo.regionCode}}"
           event.outcome: >
             {%- set result = parsed_event.message.jsonPayload.enforcedSecurityPolicy.outcome -%}
             {%- if result == "DENY" -%}
               failure
-            {%- elif result == "ACCEPT" -%}
+            {%- elif result in ["ACCEPT", "EXEMPT"] -%}
               success
             {%- else -%}
               unknown
             {%- endif -%}
+
+      # Regional load balancers set the label `region`, global ones set the label `zone`
+      - set:
+          cloud.region: "{{parsed_event.message.resource.labels.region}}"
+        filter: "{{parsed_event.message.resource.labels.region != null}}"
+
+      # Sizes include the headers and the body
+      - set:
+          http.request.bytes: "{{parsed_event.message.httpRequest.requestSize | int}}"
+        filter: "{{parsed_event.message.httpRequest.requestSize != null and parsed_event.message.httpRequest.requestSize != ''}}"
+
+      - set:
+          http.response.bytes: "{{parsed_event.message.httpRequest.responseSize | int}}"
+        filter: "{{parsed_event.message.httpRequest.responseSize != null and parsed_event.message.httpRequest.responseSize != ''}}"
+
+      # e.g. HTTP/1.1
+      - set:
+          http.version: "{{parsed_event.message.httpRequest.protocol.split('/') | last}}"
+        filter: "{{parsed_event.message.httpRequest.protocol != null and '/' in parsed_event.message.httpRequest.protocol}}"
+
+      # Duration in seconds, ending with `s` (e.g. 0.001115s), converted to nanoseconds
+      - set:
+          event.duration: "{{(parsed_event.message.httpRequest.latency[:-1] | float * 1000000000) | round | int}}"
+        filter: "{{parsed_event.message.httpRequest.latency != null and parsed_event.message.httpRequest.latency != ''}}"
+
+      # Reason of the HTTP status code: `statusDetails` for global load balancers, `proxyStatus` for the others
+      - set:
+          event.reason: "{{parsed_event.message.jsonPayload.statusDetails or parsed_event.message.jsonPayload.proxyStatus}}"
+
+      - set:
+          log.level: "{{parsed_event.message.severity}}"
+          network.name: "{{parsed_event.message.resource.labels.network_name}}"
+          span.id: "{{parsed_event.message.spanId}}"
+          tls.cipher: "{{parsed_event.message.jsonPayload.tls.cipher}}"
+
+      # e.g. projects/my-project/traces/15dc480f7c7879c404b6b33843099866
+      - set:
+          trace.id: "{{parsed_event.message.trace.split('/') | last}}"
+        filter: "{{parsed_event.message.trace != null}}"
+
+      # e.g. TLSv1.3 (`QUIC` has no version number)
+      - set:
+          tls.version: "{{parsed_event.message.jsonPayload.tls.protocol[4:]}}"
+          tls.version_protocol: "tls"
+        filter: "{{parsed_event.message.jsonPayload.tls.protocol != null and parsed_event.message.jsonPayload.tls.protocol.startswith('TLSv')}}"
 
       - set:
           source.ip: "{{parse_remote_ip.message.source_ip}}"
@@ -57,9 +124,27 @@ stages:
         filter: "{{parse_remote_ip.message.source_port != None}}"
 
       - set:
-          destination.ip: "{{parsed_event.message.httpRequest.serverIp}}"
-        filter: "{{parsed_event.message.httpRequest.serverIp | is_ipaddress}}"
+          destination.ip: "{{parse_server_ip.message.destination_ip}}"
+        filter: "{{parse_server_ip.message.destination_ip | is_ipaddress}}"
 
+      - set:
+          destination.port: "{{parse_server_ip.message.destination_port}}"
+        filter: "{{parse_server_ip.message.destination_port != None}}"
+
+  # Data added by Google Cloud Armor
+  set_security_policy_fields:
+    actions:
+      - set:
+          source.as.number: "{{parsed_event.message.jsonPayload.securityPolicyRequestData.remoteIpInfo.asn}}"
+          tls.client.ja3: "{{parsed_event.message.jsonPayload.securityPolicyRequestData.tlsJa3Fingerprint}}"
+
+      # Despite its name, `regionCode` holds a two-letter country code
+      - set:
+          source.geo.country_iso_code: "{{parsed_event.message.jsonPayload.securityPolicyRequestData.remoteIpInfo.regionCode}}"
+        filter: "{{parsed_event.message.jsonPayload.securityPolicyRequestData.remoteIpInfo.regionCode | length == 2}}"
+
+  set_custom_fields:
+    actions:
       - set:
           google_cloud_load_balancing.insertId: "{{parsed_event.message.insertId}}"
           google_cloud_load_balancing.logName: "{{parsed_event.message.logName}}"
@@ -67,4 +152,15 @@ stages:
           google_cloud_load_balancing.severity: "{{parsed_event.message.severity}}"
 
           google_cloud_load_balancing.priority: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.priority}}"
-          google_cloud_load_balancing.statusDetails: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.statusDetails}}"
+          google_cloud_load_balancing.proxy_status: "{{parsed_event.message.jsonPayload.proxyStatus}}"
+          google_cloud_load_balancing.rate_limit.key: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.rateLimitAction.key}}"
+          google_cloud_load_balancing.rate_limit.outcome: "{{parsed_event.message.jsonPayload.enforcedSecurityPolicy.rateLimitAction.outcome}}"
+          google_cloud_load_balancing.statusDetails: "{{parsed_event.message.jsonPayload.statusDetails}}"
+
+          google_cloud_load_balancing.backend_target_project_number: "{{parsed_event.message.jsonPayload.backendTargetProjectNumber}}"
+          google_cloud_load_balancing.resource.type: "{{parsed_event.message.resource.type}}"
+          google_cloud_load_balancing.resource.labels.backend_service_name: "{{parsed_event.message.resource.labels.backend_service_name}}"
+          google_cloud_load_balancing.resource.labels.backend_target_name: "{{parsed_event.message.resource.labels.backend_target_name}}"
+          google_cloud_load_balancing.resource.labels.forwarding_rule_name: "{{parsed_event.message.resource.labels.forwarding_rule_name}}"
+          google_cloud_load_balancing.resource.labels.target_proxy_name: "{{parsed_event.message.resource.labels.target_proxy_name}}"
+          google_cloud_load_balancing.resource.labels.url_map_name: "{{parsed_event.message.resource.labels.url_map_name}}"
