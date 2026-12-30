@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `trendmicro.visionone.oat.rule_type`: map from raw field `detail.ruleType`
   - `trendmicro.visionone.oat.windows_event.channel`: map from raw field `detail.channel`
 - Add smart descriptions for endpoint, malware, account and AWS CloudTrail events
-- Add test fixtures from real anonymized events covering process creation, module load, file, network, registry, Windows event, AMSI, malware, suspicious behavior, port scan and AWS CloudTrail events
+- Add test fixtures from real anonymized events covering process creation, module load, file, network, registry, Windows event, AMSI, malware, suspicious behavior, port scan, AWS CloudTrail and email metadata (IPv6 sender) events
 
 ### Changed
 
