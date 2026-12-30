@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `destination.port`: swap with the source for outbound connections in messages 302013, 302015 and 302020
   - `event.type`: remove `error` for message 750003, not allowed by ECS with the `network` category
   - `host.hostname`: exclude the header date
+  - `host.ip`: map from the header address when it follows a date
   - `host.name`: exclude the header date, and stop setting it from the email domain of the user in messages 302013 to 302016, 305011 and 305012
   - `observer.egress.interface.name`: swap with the ingress interface for outbound connections in messages 302013 and 302015
   - `observer.ingress.interface.name`: swap with the egress interface for outbound connections in messages 302013 and 302015
