@@ -86,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix existing custom fields:
   - `action.outcome_reason`: ignore raw field `reason` when it is a placeholder
 
-## [1.0.1] - 2026-12-29
+## [1.0.7] - 2026-12-29
 
 ### Added
 
@@ -100,7 +100,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `user.email`: do not map from raw field `user_name` for traffic logs, as it can be any client input (value still available in `url.username`)
   - `user.name`: do not map from raw field `user_name` for traffic logs, as it can be any client input (value still available in `url.username`), and ignore raw fields `user` and `user_name` when they are empty, `none` or `Unknown`
 
-## [1.0.0] - 2024-03-11
+## [1.0.6] - 2026-04-08
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `source.ip`: map from raw field `original_src` only when raw field `src` has a value
+  - `source.nat.ip`: map from raw field `src`, previously equal to `source.ip`
+
+## [1.0.5] - 2026-03-05
+
+### Added
+
+- Add a test for a traffic log forwarded by a proxy
+- Parse new ECS fields:
+  - `source.nat.ip`: map from the address of the proxy when raw field `original_src` holds a different client address
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `source.ip`: map from raw field `original_src` when it is present
+
+## [1.0.4] - 2025-10-31
+
+### Added
+
+- Add a generic smart description based on `event.message`
+- Add a test for an `anomaly` event
+- Parse new custom fields:
+  - `fortiweb.attack.id`: map from raw field `attackid`
+  - `fortiweb.attack.name`: map from raw field `attack`
+  - `fortiweb.policy.id`: map from raw field `policyid`
+  - `fortiweb.policy.type`: map from raw field `policytype`
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `destination.ip`: fall back on raw field `dstip`
+  - `destination.port`: fall back on raw field `dstport`
+  - `source.ip`: fall back on raw field `srcip`
+  - `source.port`: fall back on raw field `srcport`
+
+## [1.0.3] - 2025-07-29
+
+### Added
+
+- Add a test for a traffic log with raw field `http_referer`
+
+### Fixed
+
+- Fix existing ECS fields:
+  - `http.request.referrer`: fall back on raw field `http_referer`
+
+## [1.0.2] - 2025-06-25
+
+### Added
+
+- Add a smart description for attack logs with a device and a severity
+- Add a test for an attack log
+- Parse new custom fields:
+  - `action.properties.service`: map from raw field `service`
+  - `action.properties.severity`: map from raw field `severity`
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `user_agent.original`: fall back on raw field `user_agent`
+
+## [1.0.1] - 2024-06-18
+
+### Added
+
+- Add smart descriptions for system events and for threats detected for a user
+- Add a test for an attack log
+- Parse new ECS fields:
+  - `url.domain`: map from raw field `http_host`
+  - `url.registered_domain`: derive from `url.domain`
+  - `url.subdomain`: derive from `url.domain`
+  - `url.top_level_domain`: derive from `url.domain`
+  - `user.domain`: map from raw field `user_name` when it is an email address
+  - `user.email`: map from raw field `user_name` when it is an email address
+  - `user.id`: map from raw field `user_id`
+- Parse new custom fields:
+  - `action.properties.cat`: map from raw field `cat`
+
+### Changed
+
+- Extend parsing of existing ECS fields:
+  - `source.ip`: fall back on raw field `src_ip`
+  - `user.name`: fall back on raw field `user_name`, without the domain when it is an email address
+
+## [1.0.0] - 2024-04-18
+
+### Changed
+
+- Migrate the parser code
 
 ### Fixed
 
