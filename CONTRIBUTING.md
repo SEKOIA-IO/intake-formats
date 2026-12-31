@@ -37,7 +37,7 @@ To contribute to this repository, you will need the following development setup:
 
 1. The checks run on your pull request. If one fails, open its details to see the errors.
 2. A Sekoia.io reviewer reads your changes and gives you feedback.
-3. Once they are ready, we import them into our internal repository, with you as the author, to test and deploy them. Your pull request stays open in the meantime.
+3. Once they are ready, we take them into our internal process, with you as the author, to test and deploy them. Your pull request stays open in the meantime.
 4. Once they are deployed, they appear on `production`, and we close your pull request with a link to the commit. GitHub shows it as closed, not merged, but your changes are there.
 
 ## <a id="documentation"></a> Documentation
