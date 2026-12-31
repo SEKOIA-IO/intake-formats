@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix parsing of existing ECS fields:
+  - `observer.ingress.interface.name`: keep the full interface name instead of its last character
+  - `observer.ingress.interface.id`: read `deviceInboundInterface` instead of `deviceOutboundInterface`
+
 ## [1.0.1] - 2026-11-12
 
 ### Changed
