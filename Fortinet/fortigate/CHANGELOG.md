@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix parsing of existing custom fields:
+  - `fortinet.fortigate.total.received_packets`: read `rcvdpkt`, it was never set
+
 ## [1.0.4] - 2026-10-02
 
 ### Added
